@@ -1053,6 +1053,41 @@ TEST(Creature, restores_the_creation_script_flag_only_from_a_saved_record) {
     EXPECT_FALSE(restoredUnspawned->spawnScriptFired());
 }
 
+TEST(Creature, is_a_hologram_when_a_tsl_record_says_so) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game k1(GameID::KotOR, "", engine.options(), engine.services(), console);
+    Game k2(GameID::TSL, "", engine.options(), engine.services(), console);
+
+    EXPECT_CALL(engine.resourceModule().twoDas(), get("appearance"))
+        .Times(AnyNumber())
+        .WillRepeatedly(Return(makeAppearanceTable()));
+    EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
+
+    auto record = [](uint8_t hologram) {
+        return Gff::Builder()
+            .field(Gff::Field::newDword("Appearance_Type", 0))
+            .field(Gff::Field::newWord("SoundSetFile", 0xffff))
+            .field(Gff::Field::newByte("BodyBag", 0xff))
+            .field(Gff::Field::newByte("PerceptionRange", 0xff))
+            .field(Gff::Field::newByte("Hologram", hologram))
+            .build();
+    };
+
+    auto hologram = k2.newCreature();
+    hologram->deserialize(*record(1), SerializedIdentityContext::templateResource());
+    EXPECT_TRUE(hologram->isHologram());
+
+    auto solid = k2.newCreature();
+    solid->deserialize(*record(0), SerializedIdentityContext::templateResource());
+    EXPECT_FALSE(solid->isHologram());
+
+    // The field is read for TSL only.
+    auto k1Creature = k1.newCreature();
+    k1Creature->deserialize(*record(1), SerializedIdentityContext::templateResource());
+    EXPECT_FALSE(k1Creature->isHologram());
+}
+
 TEST(Creature, takes_the_record_portrait_resref_when_its_portrait_id_names_no_row) {
     TestEngine &engine = testEngine();
     StubConsole console;

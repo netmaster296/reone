@@ -238,12 +238,19 @@ std::shared_ptr<ModelNode::TriangleMesh> MdlMdxReader::readMesh(int flags) {
     uint8_t shadow = _mdl.readByte();
     uint8_t beaming = _mdl.readByte();
     uint8_t render = _mdl.readByte();
-    _mdl.skipBytes(2); // unknown
+    // Where KotOR has two unknown bytes, TSL has ten: the seventh is the first
+    // byte of a 4-byte field that holds the hologram flag; the other three are
+    // padding.
+    uint8_t hiddenInHologram = 0;
+    if (_tsl) {
+        _mdl.skipBytes(6); // unknown
+        hiddenInHologram = _mdl.readByte();
+        _mdl.skipBytes(3);
+    } else {
+        _mdl.skipBytes(2); // unknown
+    }
     float totalArea = _mdl.readFloat();
     _mdl.skipBytes(4); // unknown
-    if (_tsl) {
-        _mdl.skipBytes(8);
-    }
     uint32_t offMdxData = _mdl.readUint32();
     uint32_t offVertices = _mdl.readUint32();
 
@@ -477,6 +484,7 @@ std::shared_ptr<ModelNode::TriangleMesh> MdlMdxReader::readMesh(int flags) {
     nodeMesh->render = static_cast<bool>(render);
     nodeMesh->shadow = static_cast<bool>(shadow);
     nodeMesh->backgroundGeometry = static_cast<bool>(backgroundGeometry);
+    nodeMesh->hiddenInHologram = static_cast<bool>(hiddenInHologram);
     nodeMesh->diffuseMap = std::move(diffuseMap);
     nodeMesh->lightmap = std::move(lightmap);
     nodeMesh->skin = std::move(skin);

@@ -288,3 +288,77 @@ TEST(MdlReader, should_read_emitter_header_at_its_field_widths) {
     EXPECT_TRUE(emitter.p2p);
     EXPECT_FALSE(emitter.p2pBezier);
 }
+
+TEST(MdlReader, should_read_the_tsl_hologram_flag_of_a_mesh) {
+    // given
+    // Offsets in the MDL are relative to the end of the 12-byte file header.
+    ByteBuffer mdlBytes;
+    MemoryOutputStream mdlStream(mdlBytes);
+    BinaryWriter writer(mdlStream);
+    // File Header
+    writer.write(12, 0);
+    // Geometry Header (0)
+    writer.writeUint32(kMdlModelFuncPtr1TslPC); // model function pointer 1: a TSL model
+    writer.writeUint32(0);                      // model function pointer 2
+    writer.writeString(std::string("head_model").append(32 - 10, '\0'));
+    writer.writeUint32(216);        // offset to root node
+    writer.writeUint32(2);          // number of nodes
+    writer.write(6 * 4 + 4 + 4, 0); // unknown, reference counter, model type
+    // Model Header (80)
+    writer.write(4 + 4, 0);             // classification, fog, number of child models
+    writeArrayDefinition(writer, 0, 0); // animations
+    writer.write(4 + 6 * 4 + 4 + 4, 0); // supermodel reference, bounding box, radius, animation scale
+    writer.writeString(std::string("NULL").append(32 - 4, '\0'));
+    writer.write(4 * 4, 0);               // animation root, unknown, MDX size, MDX offset
+    writeArrayDefinition(writer, 196, 2); // names
+    // Name Offsets (196)
+    writer.writeUint32(204);
+    writer.writeUint32(209);
+    // Names (204)
+    writer.writeCString("root");
+    writer.writeCString("tongue");
+    // Root Node (216)
+    writeNodeHeader(writer, 0x1, 0, 296, 1);
+    // Root Node Children (296)
+    writer.writeUint32(300);
+    // Mesh Node (300)
+    writeNodeHeader(writer, 0x21, 1, 0, 0);
+    // Mesh Header (380)
+    writer.write(2 * 4, 0);                     // mesh function pointers
+    writeArrayDefinition(writer, 0, 0);         // faces
+    writer.write(6 * 4 + 4 + 3 * 3 * 4 + 4, 0); // bounding box, radius, average, diffuse, ambient, transparency
+    writer.write(32 + 32 + 12 + 12, 0);         // textures
+    writeArrayDefinition(writer, 0, 0);         // indices count
+    writeArrayDefinition(writer, 0, 0);         // indices offset
+    writeArrayDefinition(writer, 0, 0);         // inverted counter
+    writer.write(3 * 4 + 8 + 5 * 4, 0);         // unknown, UV animation
+    writer.writeUint32(12);                     // MDX vertex size
+    writer.writeUint32(0);                      // MDX data flags
+    writer.writeInt32(0);                       // MDX offset to vertices
+    for (int i = 0; i < 7; ++i) {
+        writer.writeInt32(-1); // MDX offsets to normals, colors, texture coordinates and tangent space
+    }
+    writer.write(3 * 4 + 2 + 2, 0); // unknown, vertex and texture counts
+    writer.write(5, 0);             // lightmapped, rotate texture, background geometry, shadow, beaming
+    writer.writeByte(1);            // render
+    writer.write(6, 0);             // unknown
+    writer.writeByte(1);            // hologram flag
+    writer.write(3, 0);             // padding
+    writer.write(4 + 4 + 4 + 4, 0); // area, unknown, MDX and vertex offsets
+
+    auto mdl = MemoryInputStream(mdlBytes);
+    auto mdxBytes = ByteBuffer();
+    auto mdx = MemoryInputStream(mdxBytes);
+    Statistic statistic;
+    auto reader = MdlMdxReader(mdl, mdx, statistic);
+
+    // when
+    reader.load();
+
+    // then
+    auto meshNode = reader.model()->getNodeByName("tongue");
+    ASSERT_TRUE(static_cast<bool>(meshNode));
+    const auto &mesh = *meshNode->mesh();
+    EXPECT_TRUE(mesh.render);
+    EXPECT_TRUE(mesh.hiddenInHologram);
+}

@@ -743,6 +743,15 @@ void ModelSceneNode::setHiliteColor(std::optional<glm::vec3> color) {
     }
 }
 
+void ModelSceneNode::setHologram(std::shared_ptr<Texture> texture) {
+    _hologramTexture = texture;
+    for (auto &[_, attachment] : _attachments) {
+        if (attachment->type() == SceneNodeType::Model) {
+            static_cast<ModelSceneNode *>(attachment)->setHologram(texture);
+        }
+    }
+}
+
 void ModelSceneNode::updateAnimationChannel(AnimationChannel &channel, float dt) {
     // Take length from the lip animation, if any
     float length = channelLength(channel);

@@ -335,6 +335,14 @@ public:
     ForceSightStyle forceSightStyle() const { return _forceSightStyle; }
     const glm::vec4 &forceGlowColor() const { return _forceGlowColor; }
 
+    /**
+     * Draws every mesh as a hologram in the scan \p texture, attachments
+     * included; none draws the model as it is.
+     */
+    void setHologram(std::shared_ptr<graphics::Texture> texture);
+    bool isHologram() const { return static_cast<bool>(_hologramTexture); }
+    const std::shared_ptr<graphics::Texture> &hologramTexture() const { return _hologramTexture; }
+
     // END Hilite
 
 private:
@@ -386,6 +394,7 @@ private:
     std::optional<glm::vec3> _illumination;
     ForceSightStyle _forceSightStyle {ForceSightStyle::Grey};
     glm::vec4 _forceGlowColor {0.0f};
+    std::shared_ptr<graphics::Texture> _hologramTexture;
 
     // Flags
 

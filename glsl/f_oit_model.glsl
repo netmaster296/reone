@@ -17,6 +17,8 @@ uniform sampler2D sEnvMap;
 uniform sampler2D sNormalMap;
 uniform sampler2DArray sBumpMapArray;
 uniform samplerCube sEnvMapCube;
+uniform sampler2D sHologram;
+uniform sampler2DArray sHologramArray;
 
 in vec4 fragPosWorld;
 in vec3 fragNormalWorld;
@@ -37,12 +39,42 @@ vec3 getNormal(vec2 uv) {
     }
 }
 
+// A hologram is its texture's luminance in the colour of the scan texture,
+// unlit. The scan texture is laid over the world, a repeat to a unit: across
+// by the distance from the world's Y axis, up by height. What is behind
+// the hologram shows through by the scan texture's alpha.
+const vec3 HOLOGRAM_LUMINANCE = vec3(0.30, 0.59, 0.11);
+
+vec4 sampleHologram(vec3 worldPos) {
+    vec2 uv = vec2(length(worldPos.xz), worldPos.z);
+    return isFeatureEnabled(FEATURE_HOLOGRAMARRAY)
+               ? texture(sHologramArray, vec3(uv, uHologramFrame))
+               : texture(sHologram, uv);
+}
+
 void main() {
     vec2 uv = vec2(uUV * vec3(fragUV1, 1.0));
 
     vec4 mainTexSample = isFeatureEnabled(FEATURE_MAINTEXARRAY)
                              ? texture(sMainTexArray, vec3(uv, uMainTexFrame))
                              : texture(sMainTex, uv);
+
+    if (isFeatureEnabled(FEATURE_HOLOGRAM)) {
+        // What is behind keeps the scan texture's alpha of its colour and the
+        // hologram's colour is added to it: blended, that is a colour that
+        // covers one minus that alpha.
+        vec4 scan = sampleHologram(fragPosWorld.xyz);
+        float coverage = 1.0 - scan.a;
+        if (coverage <= 0.0) {
+            discard;
+        }
+        vec3 hologramColor = dot(mainTexSample.rgb, HOLOGRAM_LUMINANCE) * scan.rgb;
+        float hologramWeight = OIT_weight(gl_FragCoord.z, coverage);
+        fragColor1 = vec4(hologramColor / coverage * hologramWeight, coverage);
+        fragColor2 = vec4(hologramWeight);
+        return;
+    }
+
     vec3 diffuseColor = mainTexSample.rgb;
     float diffuseAlpha = mainTexSample.a;
 

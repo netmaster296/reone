@@ -220,6 +220,9 @@ bool MeshSceneNode::shouldRender() const {
     if (!mesh || !mesh->render || _alpha * _model.fadeAlpha() == 0.0f) {
         return false;
     }
+    if (mesh->hiddenInHologram && _model.isHologram()) {
+        return false;
+    }
     // Renderability depends on the diffuse texture effectively bound to this node,
     // not on whether the model itself authored one. Creature bodies routinely defer
     // their skin to a runtime override applied through setMainTexture.
@@ -249,6 +252,10 @@ bool MeshSceneNode::shouldCastShadows() const {
 
 bool MeshSceneNode::isTransparent() const {
     if (_projectedBeam) {
+        return true;
+    }
+    // A hologram is blended over the scene.
+    if (_model.isHologram()) {
         return true;
     }
     // Under Force Sight, glowing and see-through models are blended over the
@@ -283,6 +290,10 @@ bool MeshSceneNode::isTransparent() const {
 bool MeshSceneNode::writesBlendedDepth() const {
     if (_projectedBeam) {
         return false;
+    }
+    // A hologram hides what it covers of itself, as a solid model does.
+    if (_model.isHologram()) {
+        return _nodeTextures.diffuse != nullptr;
     }
     if (_sceneGraph.isForceSightEnabled() && _model.forceSightStyle() != ModelSceneNode::ForceSightStyle::Grey) {
         return false;
@@ -481,6 +492,16 @@ void MeshSceneNode::render(IRenderPass &pass) {
             material.bumpMapFrame = getCycleFrame(*_nodeTextures.bumpmap, _sceneGraph.textureTime());
         } else {
             material.textures.insert({TextureUnits::normalMap, *_nodeTextures.bumpmap});
+        }
+    }
+    // A hologram's scan texture of frames shows one frame at a time, on the
+    // scene's texture clock.
+    if (const auto &hologram = _model.hologramTexture()) {
+        if (hologram->is2DArray()) {
+            material.textures.insert({TextureUnits::hologramArray, *hologram});
+            material.hologramFrame = getCycleFrame(*hologram, _sceneGraph.textureTime());
+        } else {
+            material.textures.insert({TextureUnits::hologram, *hologram});
         }
     }
     material.uv = glm::mat3x4(

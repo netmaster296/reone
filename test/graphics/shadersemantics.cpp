@@ -44,3 +44,16 @@ TEST(OITModelShader, transparent_material_keeps_authored_alpha_and_lighting) {
     // which made a blue additive texture visible even under zero light.
     EXPECT_EQ(std::string::npos, shader.find("diffuseAlpha = rgbToLuma(mainTexSample.rgb);"));
 }
+
+TEST(OITModelShader, hologram_is_drawn_unlit) {
+    auto shader = readShader("f_oit_model.glsl");
+    ASSERT_FALSE(shader.empty());
+
+    auto hologram = shader.find("if (isFeatureEnabled(FEATURE_HOLOGRAM))");
+    auto hologramDone = shader.find("return;", hologram);
+    auto lightLoop = shader.find("for (int i = 0; i < uNumLights; ++i)");
+
+    EXPECT_NE(std::string::npos, hologram);
+    EXPECT_NE(std::string::npos, hologramDone);
+    EXPECT_LT(hologramDone, lightLoop);
+}

@@ -79,6 +79,8 @@ public:
         bool render {false};
         bool shadow {false};
         bool backgroundGeometry {false};
+        /** TSL: the mesh is not drawn while its model is a hologram, as a mouth's insides are not. */
+        bool hiddenInHologram {false};
 
         // END Flags
 

@@ -1373,6 +1373,7 @@ void ModuleSnapshotBuilder::writeCreatureState(Gff &record, const Creature &crea
     put(record, Gff::Field::newByte("PartyInteract", creature._partyInteract));
     if (_game.isTSL()) {
         put(record, Gff::Field::newByte("WillNotRender", !creature.visible()));
+        put(record, Gff::Field::newByte("Hologram", creature._hologram));
     }
     // The ambient state and the pose the creature was last given.
     put(record, Gff::Field::newByte("AmbientAnimState", static_cast<uint8_t>(creature._effectAmbientState)));

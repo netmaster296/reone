@@ -11412,6 +11412,9 @@ std::shared_ptr<ModelSceneNode> Creature::buildModel() {
     return sceneNode;
 }
 
+// The texture a hologram is drawn in: blue, with scan lines in its alpha.
+static const std::string kHologramTexture = "holotex";
+
 // The Force Sight glow of a creature's body: blue and more opaque toward
 // good, red toward evil, pale and faint around neutral.
 static glm::vec4 forceGlowColor(int goodEvil) {
@@ -11519,6 +11522,10 @@ void Creature::finalizeModel(ModelSceneNode &body) {
     // A rebuilt body keeps whatever its hands and head have put away.
     presentHandItems(body);
     presentHeadItem(body);
+
+    // A hologram is drawn whole in the scan texture, its head, mask and
+    // weapons included, so the texture is set once they are attached.
+    body.setHologram(_hologram ? _services.resource.textures.get(kHologramTexture, TextureUsage::MainTex) : nullptr);
 }
 
 CreaturePresentation Creature::presentation() const {
@@ -11996,6 +12003,10 @@ void Creature::deserializeAll(
     uint8_t willNotRender {0};
     if (_game.isTSL() && gff.readByte(willNotRender, "WillNotRender")) {
         _visible = willNotRender == 0;
+    }
+    // A TSL creature can be a hologram, such as a recorded log.
+    if (_game.isTSL()) {
+        gff.readBool(_hologram, "Hologram");
     }
 
     // index into creaturespeed.2da

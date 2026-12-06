@@ -1717,6 +1717,9 @@ public:
 
     // END Equipment
 
+    /** Whether the creature is drawn as a hologram, a TSL creature's look. */
+    bool isHologram() const { return _hologram; }
+
     // Body bag
 
     int bodyBagRow() const { return _bodyBagId; }
@@ -2847,6 +2850,8 @@ private:
     int _shownTextureVariation {kFirstTextureVariation};
     std::optional<CreaturePresentation> _presentation;
     uint8_t _textureVar {0};
+    /** A TSL creature drawn as a hologram, as its record's Hologram says. */
+    bool _hologram {false};
     bool _partyInteract {false};
     int _walkRate {0};
     uint8_t _naturalAC {0};

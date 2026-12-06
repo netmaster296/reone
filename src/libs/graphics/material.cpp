@@ -48,6 +48,12 @@ int Material::featureMask() const {
     if (textures.count(TextureUnits::mainTexArray) > 0) {
         mask |= UniformsFeatureFlags::maintexarray;
     }
+    if (textures.count(TextureUnits::hologram) > 0) {
+        mask |= UniformsFeatureFlags::hologram;
+    }
+    if (textures.count(TextureUnits::hologramArray) > 0) {
+        mask |= UniformsFeatureFlags::hologram | UniformsFeatureFlags::hologramarray;
+    }
     if (textures.count(TextureUnits::lightmap) > 0) {
         mask |= UniformsFeatureFlags::lightmap;
     }

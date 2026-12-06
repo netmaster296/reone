@@ -191,3 +191,59 @@ TEST(MeshSceneNode, should_propagate_runtime_texture_to_every_mesh_of_a_model) {
     EXPECT_TRUE(fixture.meshNode("torso_g").shouldRender());
     EXPECT_TRUE(fixture.meshNode("head_g").shouldRender());
 }
+
+TEST(MeshSceneNode, hologram_is_blended_and_hides_what_it_covers_of_itself) {
+    MeshFixture fixture;
+    fixture.addMesh(1, "torso_g", "n_commf");
+    fixture.build();
+
+    fixture.node->setHologram(fixture.texture);
+
+    auto &mesh = fixture.meshNode("torso_g");
+    EXPECT_TRUE(mesh.shouldRender());
+    EXPECT_TRUE(mesh.isTransparent());
+    EXPECT_TRUE(mesh.writesBlendedDepth());
+}
+
+TEST(MeshSceneNode, mesh_flagged_hidden_in_hologram_is_hidden_only_while_its_model_is_one) {
+    MeshFixture fixture;
+    auto tongue = fixture.addMesh(1, "tongue", "n_commf_head");
+    tongue->hiddenInHologram = true;
+    fixture.build();
+    auto &mesh = fixture.meshNode("tongue");
+    ASSERT_TRUE(mesh.shouldRender());
+
+    fixture.node->setHologram(fixture.texture);
+    EXPECT_FALSE(mesh.shouldRender());
+
+    fixture.node->setHologram(nullptr);
+    EXPECT_TRUE(mesh.shouldRender());
+}
+
+TEST(MeshSceneNode, hologram_reaches_the_models_attached_to_it) {
+    MeshFixture fixture;
+    fixture.addMesh(1, "headhook", "n_commf");
+    fixture.build();
+    auto headRoot = std::make_shared<ModelNode>(0, "head_root", glm::vec3(0.0f),
+                                                glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
+    auto headMesh = std::make_shared<ModelNode::TriangleMesh>();
+    headMesh->render = true;
+    headMesh->diffuseMap = "n_commf_head";
+    auto headMeshNode = std::make_shared<ModelNode>(1, "head_g", glm::vec3(0.0f),
+                                                    glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, headRoot.get());
+    headMeshNode->setMesh(headMesh);
+    headRoot->addChild(headMeshNode);
+    auto headModel = std::make_shared<Model>("some_head", 0, headRoot,
+                                             std::vector<std::shared_ptr<Animation>>(), "", 1.0f);
+    auto head = std::make_shared<ModelSceneNode>(headModel, ModelUsage::Creature, *fixture.scene,
+                                                 fixture.graphicsModule.services(),
+                                                 fixture.audioModule.services(),
+                                                 fixture.resourceModule.services());
+    head->init();
+    fixture.node->attach("headhook", *head);
+
+    fixture.node->setHologram(fixture.texture);
+
+    EXPECT_TRUE(head->isHologram());
+    EXPECT_TRUE(static_cast<MeshSceneNode *>(head->getNodeByName("head_g"))->isTransparent());
+}
