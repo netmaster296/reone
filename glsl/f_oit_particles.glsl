@@ -32,8 +32,13 @@ void main() {
     vec3 mainTexColor = mainTexSample.rgb;
     float mainTexAlpha = mainTexSample.a;
     if (isFeatureEnabled(FEATURE_PREMULALPHA)) {
-        mainTexAlpha = rgbToLuma(mainTexSample.rgb);
-        mainTexColor *= 1.0 / max(0.0001, mainTexAlpha);
+        // Lighten particles add light: texture colour x particle colour x texture alpha x particle alpha.
+        // The blend resolves coverage x colour, so coverage is brightness x texture alpha and the
+        // colour is divided by brightness. Texture alpha therefore shapes the glow and no longer
+        // fills the whole quad.
+        float brightness = rgbToLuma(mainTexSample.rgb);
+        mainTexAlpha = brightness * mainTexSample.a;
+        mainTexColor *= 1.0 / max(0.0001, brightness);
     }
     vec3 objectColor = uParticles[fragInstanceID].color.rgb * mainTexColor;
     if (uForceSight != 0) {

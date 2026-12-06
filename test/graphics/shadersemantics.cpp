@@ -44,3 +44,27 @@ TEST(OITModelShader, transparent_material_keeps_authored_alpha_and_lighting) {
     // which made a blue additive texture visible even under zero light.
     EXPECT_EQ(std::string::npos, shader.find("diffuseAlpha = rgbToLuma(mainTexSample.rgb);"));
 }
+
+TEST(OITParticleShader, lighten_particle_keeps_texture_alpha_in_coverage) {
+    auto shader = readShader("f_oit_particles.glsl");
+    ASSERT_FALSE(shader.empty());
+
+    auto brightness = shader.find("float brightness = rgbToLuma(mainTexSample.rgb);");
+    auto coverage = shader.find("mainTexAlpha = brightness * mainTexSample.a;");
+    auto divideColor = shader.find("mainTexColor *= 1.0 / max(0.0001, brightness);");
+    auto particleAlpha = shader.find("float objectAlpha = uParticles[fragInstanceID].color.a * mainTexAlpha;");
+    auto discardTransparent = shader.find("if (objectAlpha == 0.0) {");
+
+    EXPECT_NE(std::string::npos, brightness);
+    EXPECT_NE(std::string::npos, coverage);
+    EXPECT_NE(std::string::npos, divideColor);
+    EXPECT_NE(std::string::npos, particleAlpha);
+    EXPECT_NE(std::string::npos, discardTransparent);
+    EXPECT_LT(brightness, coverage);
+    EXPECT_LT(coverage, particleAlpha);
+    EXPECT_LT(particleAlpha, discardTransparent);
+
+    // Coverage that is brightness alone covers the whole quad of a white
+    // texture whose shape is stored in alpha (the galaxy map's sun).
+    EXPECT_EQ(std::string::npos, shader.find("mainTexAlpha = rgbToLuma(mainTexSample.rgb);"));
+}
