@@ -96,6 +96,7 @@ std::unique_ptr<Options> OptionsParser::parse() {
         ("voicevol", value<int>()->default_value(options->audio.voiceVolume), "voice volume in percents")                       //
         ("soundvol", value<int>()->default_value(options->audio.soundVolume), "sound volume in percents")                       //
         ("movievol", value<int>()->default_value(options->audio.movieVolume), "movie volume in percents")                       //
+        ("mastervol", value<int>()->default_value(options->audio.masterVolume), "master volume in percents")                    //
         ("enveffects", value<bool>()->default_value(options->audio.environmentalEffects), "enable environmental effects")       //
         ("voices2d", value<int>()->default_value(options->audio.voices2D), "number of 2D voices, half for streams")             //
         ("voices3d", value<int>()->default_value(options->audio.voices3D), "number of 3D voices")                               //
@@ -179,6 +180,7 @@ std::unique_ptr<Options> OptionsParser::parse() {
     options->audio.voiceVolume = vars["voicevol"].as<int>();
     options->audio.soundVolume = vars["soundvol"].as<int>();
     options->audio.movieVolume = vars["movievol"].as<int>();
+    options->audio.masterVolume = std::clamp(vars["mastervol"].as<int>(), 0, audio::AudioOptions::kMaxVolume);
     options->audio.environmentalEffects = vars["enveffects"].as<bool>();
     options->audio.voices2D = vars["voices2d"].as<int>();
     options->audio.voices3D = vars["voices3d"].as<int>();

@@ -203,13 +203,18 @@ private:
         StartGraphicsOptions start;
     };
 
-    /** The sound options page, opened from BTN_SOUND: a volume slider for each kind of audio. */
+    /**
+     * The sound options page, opened from BTN_SOUND: a volume slider for each
+     * kind of audio, and under them Master Volume, a row of the engine's own.
+     */
     struct SoundControls {
         std::shared_ptr<gui::Button> BTN_ADVANCED;
         std::shared_ptr<gui::Button> BTN_BACK;
         std::shared_ptr<gui::Button> BTN_DEFAULT;
+        std::shared_ptr<gui::Label> LBL_MASTER;
         std::shared_ptr<gui::ListBox> LB_DESC;
         std::shared_ptr<gui::Slider> SLI_FX;
+        std::shared_ptr<gui::Slider> SLI_MASTER;
         std::shared_ptr<gui::Slider> SLI_MOVIE;
         std::shared_ptr<gui::Slider> SLI_MUSIC;
         std::shared_ptr<gui::Slider> SLI_VO;
@@ -350,6 +355,8 @@ private:
 
     /** Load the sound options page and wire its sliders and buttons. */
     void loadSoundPanel();
+    /** Add the Master Volume label and slider under the Movie Volume row, drawn as that row is. */
+    void addMasterVolumeSlider();
     /** Open the sound page on the current volumes, describing the music volume. */
     void openSoundPanel();
     void showVolumes();

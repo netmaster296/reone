@@ -1012,23 +1012,25 @@ void OptionsMenu::loadAdvancedGraphicsPanel() {
     });
 }
 
+// The layout of the control tagged \p tag in a page's layout.
+static resource::generated::GUI_CONTROLS layoutOf(const resource::generated::GUI &page, const std::string &tag) {
+    auto control = std::find_if(page.CONTROLS.begin(), page.CONTROLS.end(), [&tag](const auto &control) {
+        return control.TAG == tag;
+    });
+    if (control == page.CONTROLS.end()) {
+        throw ResourceNotFoundException("GUI control not found: " + tag);
+    }
+    return *control;
+}
+
 void OptionsMenu::addInterfaceSizeSlider() {
     const auto gff = _services.resource.gffs.get(guiResRef("optgraphics"), ResType::Gui);
     if (!gff) {
         throw ResourceNotFoundException("GUI not found: " + guiResRef("optgraphics"));
     }
     const auto graphicsLayout = resource::generated::parseGUI(*gff);
-    auto layoutOf = [&graphicsLayout](const std::string &tag) {
-        auto control = std::find_if(graphicsLayout.CONTROLS.begin(), graphicsLayout.CONTROLS.end(), [&tag](const auto &control) {
-            return control.TAG == tag;
-        });
-        if (control == graphicsLayout.CONTROLS.end()) {
-            throw ResourceNotFoundException("GUI control not found: " + tag);
-        }
-        return *control;
-    };
-    auto label = layoutOf("LBL_GAMMA");
-    auto slider = layoutOf("SLI_GAMMA");
+    auto label = layoutOf(graphicsLayout, "LBL_GAMMA");
+    auto slider = layoutOf(graphicsLayout, "SLI_GAMMA");
     const auto &lastRow = _advancedGraphicsControls.CB_VSYNC->authoredExtent();
     const int sliderOffset = slider.EXTENT.TOP - label.EXTENT.TOP;
 
@@ -1128,6 +1130,12 @@ static constexpr int kMusicVolumeDescriptionStrRef = 42311;
 static constexpr int kVoiceVolumeDescriptionStrRef = 42312;
 static constexpr int kSoundVolumeDescriptionStrRef = 42313;
 static constexpr int kMovieVolumeDescriptionStrRef = 47921;
+// The original game has no master volume, so its row has text of its own.
+static const std::string kMasterVolumeName {"Master Volume"};
+static const std::string kMasterVolumeDescription {
+    "Master Volume\n\n"
+    "Scales the music, voice-over, sound effects and movie volumes together. "
+    "At 100, they play at their own volumes."};
 static constexpr int kAdvancedSoundDescriptionStrRef = 49073;
 static constexpr int kAdvancedSoundDescriptionStrRefTSL = 48717;
 
@@ -1143,6 +1151,7 @@ void OptionsMenu::loadSoundPanel() {
     controls.SLI_MOVIE = std::static_pointer_cast<Slider>(find("SLI_MOVIE"));
     controls.SLI_MUSIC = std::static_pointer_cast<Slider>(find("SLI_MUSIC"));
     controls.SLI_VO = std::static_pointer_cast<Slider>(find("SLI_VO"));
+    addMasterVolumeSlider();
 
     // A volume follows its slider as it moves, sounds already playing
     // included, and describes itself when the slider gains focus.
@@ -1163,6 +1172,15 @@ void OptionsMenu::loadSoundPanel() {
         });
     }
 
+    controls.SLI_MASTER->setOnValueChanged([this](int value) {
+        _services.audio.mixer.setMasterVolume(value);
+    });
+    controls.SLI_MASTER->setOnSelectionChanged([this](bool selected) {
+        if (selected) {
+            describe(*_soundControls.LB_DESC, kMasterVolumeDescription);
+        }
+    });
+
     controls.BTN_ADVANCED->setOnClick([this]() {
         openAdvancedSoundPanel();
     });
@@ -1179,11 +1197,65 @@ void OptionsMenu::loadSoundPanel() {
         mixer.setVolume(AudioType::Voice, defaults.voiceVolume);
         mixer.setVolume(AudioType::Sound, defaults.soundVolume);
         mixer.setVolume(AudioType::Movie, defaults.movieVolume);
+        mixer.setMasterVolume(defaults.masterVolume);
         showVolumes();
     });
     controls.BTN_BACK->setOnClick([this]() {
         closePage();
     });
+}
+
+void OptionsMenu::addMasterVolumeSlider() {
+    const auto gff = _services.resource.gffs.get(guiResRef("optsound"), ResType::Gui);
+    if (!gff) {
+        throw ResourceNotFoundException("GUI not found: " + guiResRef("optsound"));
+    }
+    const auto soundLayout = resource::generated::parseGUI(*gff);
+    auto label = layoutOf(soundLayout, "LBL_MOVIE");
+    auto slider = layoutOf(soundLayout, "SLI_MOVIE");
+    const int rowPitch = slider.EXTENT.TOP - layoutOf(soundLayout, "SLI_FX").EXTENT.TOP;
+
+    // The row is the Movie row's layout one row down, with an ID of this
+    // page's own. The slider sits between the Movie slider and what that led
+    // down to, Advanced.
+    const int sliderId {_soundGUI->unusedControlId()};
+    auto &movie = *_soundControls.SLI_MOVIE;
+    const int belowId {movie.moveTo(Control::MoveDirection::Down)};
+    label.ID = -1;
+    label.MOVETO = resource::generated::GUI_CONTROLS_MOVETO();
+    slider.ID = sliderId;
+    slider.MOVETO = resource::generated::GUI_CONTROLS_MOVETO();
+    slider.MOVETO.UP = movie.id();
+    slider.MOVETO.DOWN = belowId;
+
+    label.TAG = "LBL_MASTER";
+    label.EXTENT.TOP += rowPitch;
+    label.TEXT->STRREF = static_cast<uint32_t>(-1);
+    label.TEXT->TEXT = kMasterVolumeName;
+    slider.TAG = "SLI_MASTER";
+    slider.EXTENT.TOP += rowPitch;
+    slider.CURVALUE = AudioOptions::kMaxVolume;
+
+    auto labelControl = std::shared_ptr<Control>(_soundGUI->newControl(ControlType::Label, label.TAG));
+    labelControl->load(label);
+    _soundGUI->addControlToFront(labelControl, IGUI::ControlCoordinates::Authored);
+    auto sliderControl = std::shared_ptr<Control>(_soundGUI->newControl(ControlType::Slider, slider.TAG));
+    sliderControl->load(slider);
+    _soundGUI->addControlToFront(sliderControl, IGUI::ControlCoordinates::Authored);
+    _soundControls.LBL_MASTER = std::static_pointer_cast<Label>(labelControl);
+    _soundControls.SLI_MASTER = std::static_pointer_cast<Slider>(sliderControl);
+
+    movie.setMoveTo(Control::MoveDirection::Down, sliderId);
+    // Without a link down from the Movie slider, or an ID of its own,
+    // nothing below leads up to it.
+    if (belowId < 0 || movie.id() < 0) {
+        return;
+    }
+    // What the Movie slider led down to leads up to the new slider in its place.
+    const auto below = _soundGUI->findControlById(belowId);
+    if (below && below->get().moveTo(Control::MoveDirection::Up) == movie.id()) {
+        below->get().setMoveTo(Control::MoveDirection::Up, sliderId);
+    }
 }
 
 void OptionsMenu::openSoundPanel() {
@@ -1199,6 +1271,7 @@ void OptionsMenu::showVolumes() {
     _soundControls.SLI_VO->setValue(options.voiceVolume);
     _soundControls.SLI_FX->setValue(options.soundVolume);
     _soundControls.SLI_MOVIE->setValue(options.movieVolume);
+    _soundControls.SLI_MASTER->setValue(options.masterVolume);
 }
 
 // Advanced sound

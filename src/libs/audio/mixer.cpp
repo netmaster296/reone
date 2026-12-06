@@ -32,6 +32,10 @@ namespace audio {
 // A fade between silence and full gain takes half a second.
 static constexpr std::chrono::milliseconds kMuteFadeTime {500};
 
+float masterScale(int masterVolume) {
+    return std::clamp(masterVolume, 0, AudioOptions::kMaxVolume) / static_cast<float>(AudioOptions::kMaxVolume);
+}
+
 float randomPitch(float variance) {
     const float clamped = std::clamp(variance, 0.0f, 1.0f);
     if (clamped <= 0.0f) {
@@ -511,6 +515,14 @@ void AudioMixer::setVolume(AudioType type, int volume) {
     applyVolume(type);
 }
 
+void AudioMixer::setMasterVolume(int volume) {
+    _options.masterVolume = std::clamp(volume, 0, AudioOptions::kMaxVolume);
+    applyVolume(AudioType::Music);
+    applyVolume(AudioType::Voice);
+    applyVolume(AudioType::Sound);
+    applyVolume(AudioType::Movie);
+}
+
 void AudioMixer::setMusicVolume(float volume) {
     _musicVolume = volume;
     applyVolume(AudioType::Music);
@@ -700,16 +712,17 @@ float AudioMixer::gainByType(AudioType type, float gain, bool positional, std::o
         slider *= kDuckingFactor;
     }
     const float bias = _options.bias2D3D;
+    const float master = masterScale(_options.masterVolume);
     if (positional) {
         if (bias < 1.0f) {
             slider *= bias;
         }
-        return std::pow(slider * gain, kPositionalGainExponent);
+        return std::pow(slider * gain, kPositionalGainExponent) * master;
     }
     if (bias > 1.0f) {
         slider *= 2.0f - bias;
     }
-    return slider * gain;
+    return slider * gain * master;
 }
 
 } // namespace audio

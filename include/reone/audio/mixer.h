@@ -40,6 +40,13 @@ class IContext;
  */
 float randomPitch(float variance);
 
+/**
+ * The share of a sound's gain the master volume \p masterVolume lets through,
+ * from 0 to 1: a volume beyond 0 to AudioOptions::kMaxVolume counts as the
+ * nearest in that range.
+ */
+float masterScale(int masterVolume);
+
 /** How much of a sound at a position is blocked from a listener at another, from 0 to 1. */
 using ObstructionTest = std::function<float(const glm::vec3 &source, const glm::vec3 &listener)>;
 
@@ -130,6 +137,13 @@ public:
      */
     virtual void setVolume(AudioType type, int volume) = 0;
     /**
+     * Sets the master volume, from 0 to AudioOptions::kMaxVolume, by which
+     * every kind of audio is scaled, and applies it to the sources playing
+     * and those to come. The volumes of the kinds are not changed. The
+     * volume is kept in the options.
+     */
+    virtual void setMasterVolume(int volume) = 0;
+    /**
      * Sets the music's volume, from 0 to 1, in place of the music volume the
      * options keep, until that is next set. Music already playing takes it at
      * once. The options are not changed.
@@ -205,6 +219,7 @@ public:
     void setFocusLost(bool lost) override;
     void setMuted(bool muted) override;
     void setVolume(AudioType type, int volume) override;
+    void setMasterVolume(int volume) override;
     void setMusicVolume(float volume) override;
     void setDucked(bool ducked, const std::set<int> &groups) override;
 
@@ -301,7 +316,8 @@ private:
      * group's volume and the gain asked for, and for an ambient one the
      * ambient scale, weighed by the 2D3D bias. A positional source raises
      * that to a power below one, so it rises steeply at first; the others
-     * keep it linear.
+     * keep it linear. The master volume scales the result, after the power,
+     * so that it scales every kind of source alike.
      */
     float gainByType(AudioType type, float gain, bool positional, std::optional<int> group) const;
     /** The gain a source plays at now: gainByType, with its own falloff. */

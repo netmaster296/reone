@@ -65,6 +65,7 @@ TEST(OptionsConfiguration, every_options_page_round_trips_without_losing_another
     sound.voiceVolume = 22;
     sound.soundVolume = 33;
     sound.movieVolume = 44;
+    sound.masterVolume = 55;
     sound.environmentalEffects = false;
     saveSoundOptions(configuration.path, sound);
 
@@ -108,9 +109,27 @@ TEST(OptionsConfiguration, every_options_page_round_trips_without_losing_another
     EXPECT_NE(std::string::npos, content.find("[Unrelated]"));
     EXPECT_NE(std::string::npos, content.find("value=42"));
     for (const auto &line : {
-             "musicvol=11", "voicevol=22", "soundvol=33", "movievol=44", "enveffects=0",
+             "musicvol=11", "voicevol=22", "soundvol=33", "movievol=44", "mastervol=55", "enveffects=0",
              "shadows=0", "softshadows=0", "grass=0", "fxaa=0", "vsync=0",
              "width=1920", "height=1080", "refresh=75", "texquality=2", "anisofilter=4", "guiscale=0.75"}) {
+        EXPECT_NE(std::string::npos, content.find(line)) << line;
+    }
+}
+
+TEST(OptionsConfiguration, the_master_volume_is_kept_beside_the_four_volumes_and_leaves_them_as_they_were) {
+    TemporaryConfiguration configuration;
+    configuration.write("musicvol=70\r\nmastervol=10\r\nfuture-option = untouched\r\n");
+
+    audio::AudioOptions sound;
+    EXPECT_EQ(100, sound.masterVolume);
+    sound.masterVolume = 40;
+    saveSoundOptions(configuration.path, sound);
+
+    const auto content = configuration.read();
+    EXPECT_NE(std::string::npos, content.find("mastervol=40"));
+    EXPECT_EQ(std::string::npos, content.find("mastervol=10"));
+    // The four volumes are written as the options hold them, not scaled by the master.
+    for (const auto &line : {"musicvol=85", "voicevol=85", "soundvol=85", "movievol=85", "future-option = untouched"}) {
         EXPECT_NE(std::string::npos, content.find(line)) << line;
     }
 }

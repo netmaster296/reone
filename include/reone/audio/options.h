@@ -44,6 +44,12 @@ struct AudioOptions {
     int soundVolume {85};
     int movieVolume {85};
     /**
+     * The master volume, from 0 to kMaxVolume: every sound is played at this
+     * share of the volume of its kind. The original game has no such volume;
+     * at kMaxVolume the sounds play as they would without it.
+     */
+    int masterVolume {kMaxVolume};
+    /**
      * How positional sounds weigh against the others: below 1 quietens
      * positional sounds by it, above 1 quietens the others by 2 less it.
      * Kept from kMinBias2D3D to kMaxBias2D3D.

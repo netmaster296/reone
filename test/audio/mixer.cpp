@@ -377,3 +377,120 @@ TEST(AudioMixer, streamed_positional_sound_falls_off_by_its_own_line_and_facing)
     mixer.render();
     EXPECT_FLOAT_EQ(gainOf(*ahead), full);
 }
+
+TEST(AudioMixer, master_scale_is_the_share_of_the_slider_kept_within_its_range) {
+    EXPECT_FLOAT_EQ(masterScale(100), 1.0f);
+    EXPECT_FLOAT_EQ(masterScale(50), 0.5f);
+    EXPECT_FLOAT_EQ(masterScale(0), 0.0f);
+    EXPECT_FLOAT_EQ(masterScale(150), 1.0f);
+    EXPECT_FLOAT_EQ(masterScale(-5), 0.0f);
+}
+
+namespace {
+
+// Plays a source of each kind, two-dimensional and positional, and reads the
+// gain OpenAL has for it.
+class MasterVolumeTest : public testing::Test {
+protected:
+    MasterVolumeTest() :
+        mixer(options, context) {
+    }
+
+    void SetUp() override {
+        if (!openTestContext(openAL)) {
+            GTEST_SKIP() << "no OpenAL device opens";
+        }
+    }
+
+    std::shared_ptr<AudioSource> play(AudioType type, bool positional) {
+        return mixer.play(silentClip(), type, std::nullopt, 1.0f, true,
+                          positional ? std::optional<glm::vec3>(glm::vec3(1.0f, 0.0f, 0.0f)) : std::nullopt);
+    }
+
+    static float gainOf(const AudioSource &source) {
+        float gain = 0.0f;
+        alGetSourcef(source.alSource(), AL_GAIN, &gain);
+        return gain;
+    }
+
+    static constexpr AudioType kTypes[4] {AudioType::Music, AudioType::Voice, AudioType::Sound, AudioType::Movie};
+
+    Context openAL;
+    AudioOptions options;
+    NiceMock<MockContext> context;
+    AudioMixer mixer;
+};
+
+} // namespace
+
+TEST_F(MasterVolumeTest, every_kind_of_source_plays_at_the_master_share_of_its_gain) {
+    std::vector<std::shared_ptr<AudioSource>> sources;
+    std::vector<float> full;
+    for (const bool positional : {false, true}) {
+        for (const AudioType type : kTypes) {
+            sources.push_back(play(type, positional));
+            full.push_back(gainOf(*sources.back()));
+            ASSERT_GT(full.back(), 0.0f);
+        }
+    }
+
+    mixer.setMasterVolume(50);
+
+    for (size_t i = 0; i < sources.size(); ++i) {
+        EXPECT_NEAR(gainOf(*sources[i]), 0.5f * full[i], 1e-5f) << i;
+    }
+
+    mixer.setMasterVolume(0);
+
+    for (const auto &source : sources) {
+        EXPECT_EQ(gainOf(*source), 0.0f);
+    }
+
+    mixer.setMasterVolume(100);
+
+    for (size_t i = 0; i < sources.size(); ++i) {
+        EXPECT_FLOAT_EQ(gainOf(*sources[i]), full[i]) << i;
+    }
+}
+
+TEST_F(MasterVolumeTest, a_source_started_after_the_change_plays_at_the_master_share) {
+    const float fullSound = gainOf(*play(AudioType::Sound, false));
+    const float fullPositional = gainOf(*play(AudioType::Sound, true));
+
+    mixer.setMasterVolume(50);
+
+    EXPECT_NEAR(gainOf(*play(AudioType::Sound, false)), 0.5f * fullSound, 1e-5f);
+    EXPECT_NEAR(gainOf(*play(AudioType::Sound, true)), 0.5f * fullPositional, 1e-5f);
+}
+
+TEST_F(MasterVolumeTest, it_scales_a_music_volume_a_script_sets_and_leaves_the_kinds_volumes_alone) {
+    auto music = play(AudioType::Music, false);
+    mixer.setMusicVolume(0.5f);
+    const float scripted = gainOf(*music);
+    ASSERT_GT(scripted, 0.0f);
+
+    mixer.setMasterVolume(50);
+
+    EXPECT_NEAR(gainOf(*music), 0.5f * scripted, 1e-5f);
+    EXPECT_EQ(options.masterVolume, 50);
+    EXPECT_EQ(options.musicVolume, 85);
+    EXPECT_EQ(options.voiceVolume, 85);
+    EXPECT_EQ(options.soundVolume, 85);
+    EXPECT_EQ(options.movieVolume, 85);
+}
+
+TEST_F(MasterVolumeTest, it_is_kept_within_zero_to_a_hundred) {
+    mixer.setMasterVolume(150);
+    EXPECT_EQ(options.masterVolume, 100);
+    mixer.setMasterVolume(-5);
+    EXPECT_EQ(options.masterVolume, 0);
+}
+
+TEST_F(MasterVolumeTest, a_muted_mixer_stays_silent_at_any_master_volume) {
+    options.muted = true;
+    auto sound = play(AudioType::Sound, false);
+
+    mixer.setMasterVolume(100);
+
+    EXPECT_EQ(gainOf(*sound), 0.0f);
+}
