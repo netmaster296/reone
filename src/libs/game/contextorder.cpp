@@ -151,8 +151,9 @@ ContextOrderOutcome giveContextOrder(
                 game.showMessagePopup(services.resource.strings.getText(kMineLimitStrRef));
                 return {};
             }
-            // The first time, the tutorial window takes the action instead.
-            if (game.requestTutorialWindow(kSetMineTutorial, leader->id(), ctxAction.item->id())) {
+            // The first time, the tutorial window takes the action instead,
+            // and is given the object the mine is for.
+            if (game.requestTutorialWindow(kSetMineTutorial, leader->id(), ctxAction.item->id(), selectedObject->id())) {
                 break;
             }
         }

@@ -7540,9 +7540,17 @@ void Game::finishTutorialWindow(bool takeAction) {
         break;
     }
     case kSetMineTutorial:
-        // The kit is set where the setter stands, not on the door or placeable it was chosen for.
+        // The kit goes on the door or placeable it was chosen for, as the
+        // entry orders it when no window comes. Without one, it is set where
+        // the setter stands.
         if (auto item = std::dynamic_pointer_cast<Item>(subject)) {
-            action = newAction<UseSkillAction>(SkillType::Demolitions, actor, 0, item);
+            std::shared_ptr<Object> target = actor;
+            if (tutorial.param != 0) {
+                if (auto chosen = getObjectById(tutorial.param)) {
+                    target = std::move(chosen);
+                }
+            }
+            action = newAction<UseSkillAction>(SkillType::Demolitions, std::move(target), 0, item);
         }
         break;
     case kFriendlyPowerTutorial:

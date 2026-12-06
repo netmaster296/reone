@@ -375,6 +375,10 @@ public:
     // Game::stopMovement is private and its public callers need in-game
     // menus that only exist once a module has been loaded.
     static void stopMovement(Game &game);
+    /** Gives tutorial window \p id a first page, so that it can be asked for. */
+    static void setTutorialWindow(Game &game, int id);
+    /** Opens the tutorial window asked for and answers it, as the player closing it does. */
+    static void answerTutorialWindow(Game &game);
     static void loadModulePlayer(Module &module);
     static void setPazaakDevelopmentSelectedObject(
         Game &game,

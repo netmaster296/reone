@@ -20,11 +20,14 @@
 
 #include <algorithm>
 #include <limits>
+#include <variant>
 
 #include "../fixtures/engine.h"
 
 #include "reone/game/action/movetoobject.h"
+#include "reone/game/action/useskill.h"
 #include "reone/game/console.h"
+#include "reone/game/contextorder.h"
 #include "reone/game/d20/skill.h"
 #include "reone/game/game.h"
 #include "reone/game/object/creature.h"
@@ -34,6 +37,7 @@
 #include "reone/game/object/placeable.h"
 #include "reone/game/party.h"
 #include "reone/game/reputes.h"
+#include "reone/game/savedruntime.h"
 #include "reone/game/saveprovenance.h"
 #include "reone/resource/2da.h"
 #include "reone/resource/gff.h"
@@ -49,6 +53,19 @@ void reone::game::TestGameModule::clickCreature(Module &module, const std::share
 
 void reone::game::TestGameModule::clickPlaceable(Module &module, const std::shared_ptr<Placeable> &placeable) {
     module.onPlaceableClick(placeable);
+}
+
+void reone::game::TestGameModule::setTutorialWindow(Game &game, int id) {
+    game._tutorials.resize(std::max<size_t>(game._tutorials.size(), id + 1));
+    game._tutorials[id].messages = {1};
+}
+
+void reone::game::TestGameModule::answerTutorialWindow(Game &game) {
+    // The window cannot load its screen here and gives its action back at once.
+    game.commitTutorialWindow();
+    if (game._tutorial) {
+        game.finishTutorialWindow(true);
+    }
 }
 
 namespace {
@@ -524,4 +541,90 @@ TEST_F(MineKitTest, not_blastable_door_gets_no_mine_kits) {
 
         EXPECT_EQ(notBlastable ? 0 : 1, mineKitsOffered(door)) << "NotBlastable " << notBlastable;
     }
+}
+
+// The orders the mine kit entry gives, with and without the tutorial window of the first mine.
+class SetMineOrderTest : public MineKitTest {
+protected:
+    void SetUp() override {
+        MineKitTest::SetUp();
+        TestGameModule::setTutorialWindow(*_game, 2);
+        // A door of generic type 0 reads its model from genericdoors, which this
+        // door needs no rows of.
+        EXPECT_CALL(_engine.resourceModule().twoDas(), get("genericdoors"))
+            .Times(AnyNumber())
+            .WillRepeatedly(Return(std::shared_ptr<TwoDA>(TwoDA::Builder().build())));
+        _door = _game->newDoor();
+        _door->deserialize(*Gff::Builder()
+                                .field(Gff::Field::newByte("Static", 0))
+                                .field(Gff::Field::newByte("Locked", 1))
+                                .build(),
+                           SerializedIdentityContext::templateResource());
+    }
+
+    // The mine entry the target menu offers on \p target.
+    ContextAction mineEntry(const std::shared_ptr<Object> &target) {
+        auto actions = _game->module()->getContextActions(target);
+        auto mine = std::find_if(actions.begin(), actions.end(), [](const ContextAction &action) {
+            return action.type == ActionType::UseSkill && action.skill == SkillType::Demolitions;
+        });
+        EXPECT_NE(actions.end(), mine);
+        return mine != actions.end() ? *mine : ContextAction(ActionType::Invalid);
+    }
+
+    // Chooses the mine entry of the target menu on \p target.
+    void chooseMine(const std::shared_ptr<Object> &target) {
+        auto entry = mineEntry(target);
+        giveContextOrder(*_game, _engine.services(), _leader, target, entry, false);
+    }
+
+    // The object the leader's only action sets its mine on.
+    uint32_t mineTarget() {
+        EXPECT_EQ(1ll, _leader->actions().size());
+        if (_leader->actions().size() != 1) {
+            return 0;
+        }
+        const auto &action = _leader->actions().front();
+        EXPECT_EQ(ActionType::UseSkill, action->type());
+        const auto saved = action->saveFacingState();
+        EXPECT_TRUE(saved);
+        if (!saved || saved->parameters.size() < 2) {
+            return 0;
+        }
+        return std::get<SavedObjectReference>(saved->parameters[1].payload).id;
+    }
+
+    std::shared_ptr<Door> _door;
+};
+
+// With no window to come, the entry sets its mine on the door chosen.
+TEST_F(SetMineOrderTest, entry_sets_the_mine_on_the_door_when_no_window_comes) {
+    _game->party().setTutorialShown(2);
+
+    chooseMine(_door);
+
+    EXPECT_EQ(_door->id(), mineTarget());
+}
+
+// The first mine asks for its tutorial window and sets nothing until it is answered.
+TEST_F(SetMineOrderTest, entry_waits_for_the_tutorial_window) {
+    chooseMine(_door);
+
+    EXPECT_TRUE(_leader->actions().empty());
+}
+
+// Answering the window sets the mine on the door chosen, as the entry does without one.
+TEST_F(SetMineOrderTest, answered_tutorial_window_sets_the_mine_on_the_door) {
+    chooseMine(_door);
+    TestGameModule::answerTutorialWindow(*_game);
+
+    EXPECT_EQ(_door->id(), mineTarget());
+}
+
+// A request for the window that names no object sets the mine where the setter stands.
+TEST_F(SetMineOrderTest, tutorial_window_without_an_object_sets_the_mine_under_the_setter) {
+    ASSERT_TRUE(_game->requestTutorialWindow(2, _leader->id(), mineEntry(_door).item->id()));
+    TestGameModule::answerTutorialWindow(*_game);
+
+    EXPECT_EQ(_leader->id(), mineTarget());
 }
