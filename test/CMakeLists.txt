@@ -59,6 +59,8 @@ set(TESTS_SOURCES
     ${TESTS_SOURCE_DIR}/game/chargenpoints.cpp
     ${TESTS_SOURCE_DIR}/game/cheats.cpp
     ${TESTS_SOURCE_DIR}/game/classselect.cpp
+    ${TESTS_SOURCE_DIR}/game/combos.cpp
+    ${TESTS_SOURCE_DIR}/game/gamepad.cpp
     ${TESTS_SOURCE_DIR}/game/console.cpp
     ${TESTS_SOURCE_DIR}/game/logconsole.cpp
     ${TESTS_SOURCE_DIR}/game/d20/class.cpp

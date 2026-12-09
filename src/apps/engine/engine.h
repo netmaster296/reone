@@ -107,7 +107,30 @@ private:
     /** The mouse buttons pressed over a black bar, by bit, whose releases are not passed on. */
     uint32_t _barPresses {0};
 
+    /** The one pad open, whose events alone are passed on; none while no pad is open. */
+    SDL_Gamepad *_gamepad {nullptr};
+    SDL_JoystickID _gamepadId {0};
+    /** Whether the gamepad subsystem was started at all. */
+    bool _gamepadSubsystem {false};
+    /** Under --gamepad-virtual, the virtual pad this run attached: the only pad it may open. */
+    SDL_JoystickID _virtualPadId {0};
+
     void processEvents(bool &quit);
+    /**
+     * Starts the gamepad subsystem only when the Gamepad option is on and the
+     * run shows its window, or for a virtual-only test run; says in the log
+     * which, or why none.
+     */
+    void initGamepads();
+    /** Whether this run may open the pad: under --gamepad-virtual only its own virtual pad. */
+    bool mayOpenGamepad(SDL_JoystickID id) const;
+    /** Opens the pad plugged in, in place of any open one: the newest is followed. */
+    void openGamepad(SDL_JoystickID id);
+    /** Closes the pad removed, if it is the open one, and opens the newest still there. */
+    void closeGamepad(SDL_JoystickID id);
+    void deinitGamepads();
+    /** The console commands that drive the virtual pad: padbutton, padaxis, padremove. */
+    void initVirtualPadCommands();
     void initAutomationCommands();
     void processScriptedCommands(bool &quit);
     void captureIfRequested(bool &quit);

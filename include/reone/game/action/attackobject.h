@@ -80,6 +80,13 @@ public:
     bool isCutsceneAttack() const override { return _attacks.cutscene().has_value(); }
     /** The attack the leader continues with when its round ends. */
     void markRoundContinuation() { _roundContinuation = true; }
+    /**
+     * The combo verb the attack is made with: a light attack by default, or
+     * the heavy or area attack it was commanded as. The verb is not saved: a
+     * heavy or area attack restored from a save is a light one.
+     */
+    void setComboVerb(ComboVerb verb) { _comboVerb = verb; }
+    ComboVerb comboVerb() const { return _comboVerb; }
     /** A continuation not yet dispatched: it has not executed since it was queued. */
     bool isPendingRoundContinuation() const {
         return _roundContinuation && !_continuationDispatched && !isCompleted() && !isCancelled();
@@ -91,6 +98,7 @@ private:
     RuntimeObjectRef<Object> _target;
     bool _roundContinuation {false};
     bool _continuationDispatched {false};
+    ComboVerb _comboVerb {ComboVerb::Light};
     ServicesView &_services;
 
     AttackSchedule _schedule;

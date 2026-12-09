@@ -10,6 +10,7 @@
 #pragma once
 
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -65,6 +66,14 @@ struct KeybindOptions {
     Keybind cancelCombat {input::KeyCode::F};
     Keybind defaultAction {input::KeyCode::R};
     Keybind pause {input::KeyCode::Space, input::KeyCode::Pause};
+    /**
+     * Combo combat's heavy attack on the selected object. The games' key
+     * table (keymap.2da) binds 8 and 9 only in conversations, to replies 8
+     * and 9, and 1 to 7 to the action bar, so 8 and 9 continue that row.
+     */
+    Keybind heavyAttack {input::KeyCode::Key8};
+    /** Combo combat's area attack around the controlled creature; see heavyAttack. */
+    Keybind areaAttack {input::KeyCode::Key9};
 
     static KeybindOptions load(const std::filesystem::path &path, const int index);
     void save(const std::filesystem::path &path, const int index) const;
@@ -110,6 +119,9 @@ constexpr int kAllPlanetSongs = 0x7ff;
 int loadUnlockedPlanetSongs(const std::filesystem::path &path);
 /** Write the unlocked planet songs into the configuration, keeping every other line. */
 void saveUnlockedPlanetSongs(const std::filesystem::path &path, int songs);
+
+/** The keys a section of the configuration sets, each with the text it last sets it to, trimmed. */
+std::map<std::string, std::string> loadConfigurationSection(const std::filesystem::path &path, const std::string &section);
 
 /** The completion record, from the configuration's Game Options; \p completed when it does not say. */
 int loadGameCompleted(const std::filesystem::path &path, int completed);
@@ -196,6 +208,18 @@ struct GameplayOptions {
     bool reverseMinigameYAxis {false};
     /** Up and down are swapped for tilting the camera. TSL only. */
     bool reverseInGameYAxis {false};
+    /**
+     * Light attacks chain into per-form combo movesets (Soresu, Juyo) while a
+     * combat form is active. Off, attacks keep vanilla animation selection.
+     */
+    bool comboCombat {false};
+    /**
+     * A gamepad plays the game, as the Gamepad Bindings section binds it.
+     * Read when the engine starts; with no pad plugged in nothing changes.
+     * Off, the engine opens no pad at all. The options menu does not write
+     * it.
+     */
+    bool gamepad {true};
 
     /** The options in the configuration; an option it does not set keeps its default. */
     static GameplayOptions load(const std::filesystem::path &path);

@@ -36,6 +36,13 @@ struct Options {
      */
     std::string commandsFile;
 
+    /**
+     * For test runs: SDL's drivers for real pads are not started, the run
+     * attaches a virtual pad of its own and opens no other. Given on the
+     * command line only, never in the configuration.
+     */
+    bool gamepadVirtual {false};
+
     std::unique_ptr<game::OptionsView> toView() {
         return std::make_unique<game::OptionsView>(game, graphics, audio);
     }

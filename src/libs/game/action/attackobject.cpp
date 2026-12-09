@@ -199,7 +199,8 @@ void AttackObjectAction::execute(std::shared_ptr<Action> self, Object &actor, fl
         _attacks,
         _approach.forceJump,
         true,
-        !_approach.withoutSwing);
+        !_approach.withoutSwing,
+        _comboVerb);
     if (isCompleted() || isCancelled()) {
         return;
     }

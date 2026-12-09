@@ -212,6 +212,13 @@ public:
 
     /** The sum of the packet's components before mitigation. */
     int total() const;
+    /**
+     * Scales the packet down so that its components sum to \p amount: each
+     * increase keeps its share, rounded down, and the first base component
+     * takes what the rounding leaves. A packet already at or below \p amount
+     * is left as it is.
+     */
+    void scaleTotalTo(int amount);
     int damageFlags() const { return _damageFlags; }
     DamagePower power() const { return _power; }
     /** The weapon cuts doors: a door or placeable takes its maximum hit points as base damage. */

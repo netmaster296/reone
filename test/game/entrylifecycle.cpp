@@ -590,6 +590,31 @@ TEST_P(EntryLifecycleFixture, ordinary_transition_reconstructs_party_action_queu
     EXPECT_EQ(30u, player->actions().front()->originalSavedAction()->actionId);
 }
 
+// A combo chain does not carry across a module change, a pending Force break
+// included; the next light attack opens a new chain.
+TEST_P(EntryLifecycleFixture, ordinary_transition_ends_a_party_member_s_combo_chain) {
+    serveModule(/*savedModuleSnapshot=*/false);
+    ASSERT_TRUE(game->loadModule("module_b"));
+
+    ComboChain chain;
+    chain.steps = {ComboStep {{1}}, ComboStep {{2}}, ComboStep {{3}, {}, true}};
+    auto &tracker = player->comboTracker();
+    ASSERT_EQ(0, tracker.advanceLight(chain));
+    tracker.tick(0.5f);
+    ASSERT_EQ(1, tracker.advanceLight(chain));
+    tracker.breakByForcePower();
+    ASSERT_TRUE(tracker.active());
+    ASSERT_TRUE(tracker.breakPending());
+
+    ASSERT_TRUE(game->loadModule("module_b"));
+
+    // The same creature crossed.
+    EXPECT_EQ(player.get(), game->party().player().get());
+    EXPECT_FALSE(player->comboTracker().active());
+    EXPECT_FALSE(player->comboTracker().breakPending());
+    EXPECT_EQ(0, player->comboTracker().advanceLight(chain));
+}
+
 TEST_P(EntryLifecycleFixture, fade_hold_transfers_to_reconstructed_party_conversation) {
     // The update below would end the game if the party's only member were
     // down, so it stands with some vitality of its own. A creature update

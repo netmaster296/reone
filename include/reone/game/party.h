@@ -205,6 +205,11 @@ public:
      * does; with no one else standing, control stays where it is.
      */
     bool selectNextStandingMember();
+    /**
+     * The change-character key: the next member standing takes control, and
+     * the accepted cue sounds whether or not the lead moved.
+     */
+    void pressChangeCharacter();
     /** Hands control to the member at index; one who is absent or down cannot take it. */
     bool selectStandingMember(int index);
     /** Hands control to the member standing who comes before the leader, the last in the party's order. */

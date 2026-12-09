@@ -116,6 +116,16 @@ public:
      */
     void updateTiltLimits(bool leftButtonHeld, bool steersBack, float dt);
 
+    /**
+     * Moves the follow camera in (positive) or out by wheel notches, as the
+     * wheel does; not in combat or the death view. Whether it moved.
+     */
+    bool zoomByNotches(float notches);
+    /** The gamepad's right stick turning the camera: -1 as the left turn key held, 1 as the right, 0 as neither. */
+    void setStickTurn(int direction);
+    /** Looks along \p facing at once, behind a target that faces that way, dropping any look-at swing. */
+    void turnBehind(float facing);
+
 private:
     CameraStyle _style;
 
@@ -123,6 +133,8 @@ private:
     bool _rotateCCW {false};
     bool _rotateCW {false};
     float _rotationSpeed {0.0f};
+    /** The turn key the gamepad's right stick holds: -1 left, 1 right, 0 none. */
+    int _stickTurn {0};
     bool _combat {false};
     bool _dollyZoom {false};
     float _turnVelocity {0.0f}; /**< degrees per second */
@@ -223,6 +235,10 @@ private:
     /** The degrees the combat camera turns over \p dt seconds under the turn \p input. */
     float integrateCombatTurn(float input, float dt);
     float projectionFovy() const override;
+
+    /** A turn key goes down: the camera starts turning that way at the least speed. */
+    void pressTurnKey(bool left);
+    void releaseTurnKey(bool left);
 
     bool handleGamepadButtonDown(const input::GamepadButtonEvent &event);
     bool handleGamepadButtonUp(const input::GamepadButtonEvent &event);

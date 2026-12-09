@@ -33,6 +33,10 @@
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
+#include <map>
+
+#include <boost/algorithm/string.hpp>
+#include <boost/format.hpp>
 
 using namespace reone::audio;
 using namespace reone::game;
@@ -65,7 +69,6 @@ static void imguiInit(bool systemCursor) {
     ImGui::CreateContext();
     ImGuiIO &io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard; // Enable Keyboard Controls
-    io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;  // Enable Gamepad Controls
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
     // With the game's cursor shown as the system's, the engine alone shows,
     // hides and picks the system cursor.
@@ -77,6 +80,9 @@ static void imguiInit(bool systemCursor) {
 
 static void imguiInitWindow(Window &w) {
     ImGui_ImplSDL3_InitForOpenGL(w.sdlWindow(), w.sdlContext());
+    // The developer overlay is given no pad: left to itself, its backend
+    // opens the first pad SDL lists, whatever the engine chose.
+    ImGui_ImplSDL3_SetGamepadMode(ImGui_ImplSDL3_GamepadMode_Manual, nullptr, 0);
     ImGui_ImplOpenGL3_Init();
 }
 
@@ -116,9 +122,7 @@ void Engine::init() {
     SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
     SDL_SetHint(SDL_HINT_MOUSE_DOUBLE_CLICK_RADIUS, kDoubleClickRadius);
 
-    if (!SDL_Init(SDL_INIT_GAMEPAD)) {
-        warn("Gamepad support unavailable: " + std::string(SDL_GetError()));
-    }
+    initGamepads();
 
     if (_options.graphics.headless) {
         _options.graphics.winScale = 100;
@@ -226,6 +230,7 @@ void Engine::init() {
 }
 
 void Engine::deinit() {
+    deinitGamepads();
     _console.reset();
     _profiler.reset();
     _game.reset();
@@ -375,7 +380,196 @@ int Engine::run() {
     return 0;
 }
 
+// The name the virtual pad of a test run goes by.
+static constexpr char kVirtualPadName[] = "reone virtual pad";
+
+// A pad's name and kind for the log, read from SDL's list: the pad is not
+// opened to read them.
+static std::string describePad(SDL_JoystickID id) {
+    const char *name = SDL_GetGamepadNameForID(id);
+    return str(boost::format("id=%u name='%s' virtual=%d") % id % (name ? name : "") % (SDL_IsJoystickVirtual(id) ? 1 : 0));
+}
+
+void Engine::initGamepads() {
+    if (_options.gamepadVirtual) {
+        // SDL's drivers for real pads are turned off before the subsystem
+        // starts, so that none is listed, probed or opened; only the virtual
+        // driver is left. The run's window is never focused, so the virtual
+        // pad's events are let through in the background.
+        for (const char *hint : {SDL_HINT_JOYSTICK_HIDAPI, SDL_HINT_JOYSTICK_RAWINPUT, SDL_HINT_JOYSTICK_WGI,
+                                 SDL_HINT_JOYSTICK_GAMEINPUT, SDL_HINT_JOYSTICK_DIRECTINPUT, SDL_HINT_XINPUT_ENABLED,
+                                 SDL_HINT_JOYSTICK_MFI, SDL_HINT_JOYSTICK_IOKIT}) {
+            SDL_SetHint(hint, "0");
+        }
+        SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+        if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) {
+            warn("gamepad: none opened: the gamepad subsystem did not start: " + std::string(SDL_GetError()));
+            return;
+        }
+        _gamepadSubsystem = true;
+        SDL_VirtualJoystickDesc desc;
+        SDL_INIT_INTERFACE(&desc);
+        desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+        desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
+        desc.nbuttons = static_cast<Uint16>(SDL_GAMEPAD_BUTTON_DPAD_RIGHT + 1);
+        desc.axis_mask = (1u << SDL_GAMEPAD_AXIS_COUNT) - 1;
+        desc.button_mask = (1u << (SDL_GAMEPAD_BUTTON_DPAD_RIGHT + 1)) - 1;
+        desc.name = kVirtualPadName;
+        _virtualPadId = SDL_AttachVirtualJoystick(&desc);
+        if (_virtualPadId == 0) {
+            warn("gamepad: none opened: the virtual pad could not be attached: " + std::string(SDL_GetError()));
+            return;
+        }
+        int count = 0;
+        SDL_JoystickID *listed = SDL_GetJoysticks(&count);
+        std::string devices;
+        for (int i = 0; i < count; ++i) {
+            devices += " [" + describePad(listed[i]) + "]";
+        }
+        SDL_free(listed);
+        info(str(boost::format("gamepad: virtual-only run: drivers for real pads off; attached %1%; SDL lists %2% device(s):%3%") %
+                 describePad(_virtualPadId) % count % devices));
+        return;
+    }
+    if (_options.graphics.headless) {
+        info("gamepad: none opened: a headless run starts no gamepad subsystem (only --gamepad-virtual 1 gives it a virtual pad)");
+        return;
+    }
+    if (!game::GameplayOptions::load(_options.game.configurationPath).gamepad) {
+        info("gamepad: none opened: the Gamepad option is off");
+        return;
+    }
+    if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) {
+        warn("gamepad: none opened: the gamepad subsystem did not start: " + std::string(SDL_GetError()));
+        return;
+    }
+    _gamepadSubsystem = true;
+    info("gamepad: subsystem started; the newest pad plugged in is opened");
+}
+
+bool Engine::mayOpenGamepad(SDL_JoystickID id) const {
+    if (!_options.gamepadVirtual) {
+        return true;
+    }
+    return id == _virtualPadId && SDL_IsJoystickVirtual(id);
+}
+
+void Engine::openGamepad(SDL_JoystickID id) {
+    if (!mayOpenGamepad(id)) {
+        info("gamepad: refused " + describePad(id) + ": this run opens only its own virtual pad");
+        return;
+    }
+    if (_gamepad) {
+        if (_gamepadId == id) {
+            return;
+        }
+        info(str(boost::format("gamepad: closed id=%u: a newer pad was plugged in") % _gamepadId));
+        SDL_CloseGamepad(_gamepad);
+        _gamepad = nullptr;
+        if (_game) {
+            _game->onGamepadRemoved();
+        }
+    }
+    _gamepad = SDL_OpenGamepad(id);
+    if (!_gamepad) {
+        warn("gamepad: could not open " + describePad(id) + ": " + std::string(SDL_GetError()));
+        return;
+    }
+    _gamepadId = id;
+    info("gamepad: opened " + describePad(id));
+}
+
+void Engine::closeGamepad(SDL_JoystickID id) {
+    if (!_gamepad || id != _gamepadId) {
+        return;
+    }
+    SDL_CloseGamepad(_gamepad);
+    _gamepad = nullptr;
+    _gamepadId = 0;
+    info(str(boost::format("gamepad: closed id=%u: removed") % id));
+    if (_game) {
+        _game->onGamepadRemoved();
+    }
+    // The newest pad still there takes over.
+    int count = 0;
+    SDL_JoystickID *pads = SDL_GetGamepads(&count);
+    for (int i = count - 1; i >= 0; --i) {
+        if (pads[i] != id && mayOpenGamepad(pads[i])) {
+            openGamepad(pads[i]);
+            break;
+        }
+    }
+    SDL_free(pads);
+}
+
+void Engine::deinitGamepads() {
+    if (_gamepad) {
+        SDL_CloseGamepad(_gamepad);
+        _gamepad = nullptr;
+        _gamepadId = 0;
+    }
+    if (_virtualPadId != 0) {
+        SDL_DetachVirtualJoystick(_virtualPadId);
+        _virtualPadId = 0;
+    }
+    if (_gamepadSubsystem) {
+        SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+        _gamepadSubsystem = false;
+    }
+}
+
+void Engine::initVirtualPadCommands() {
+    if (_virtualPadId == 0) {
+        return;
+    }
+    // The virtual pad's joystick, once the engine has opened it.
+    auto joystick = [this]() {
+        SDL_Joystick *result = _gamepad && _gamepadId == _virtualPadId ? SDL_GetGamepadJoystick(_gamepad) : nullptr;
+        if (!result) {
+            throw std::invalid_argument("the virtual pad is not open");
+        }
+        return result;
+    };
+    _console->registerCommand("padbutton", "virtual pad: press or release a button, by its binding name", [joystick](const auto &args) {
+        auto name = args[1];
+        auto state = args[2];
+        auto control = name ? game::padControlFromName(std::string(*name)) : std::nullopt;
+        if (!control || *control == game::PadControl::None || !state || (*state != "down" && *state != "up")) {
+            throw std::invalid_argument("usage: padbutton <A|B|X|Y|Back|Start|LeftStick|RightStick|LB|RB|DPadUp|...|LT|RT> <down|up>");
+        }
+        const bool down = *state == "down";
+        // The triggers are axes: fully pulled, or at rest.
+        if (*control == game::PadControl::LeftTrigger || *control == game::PadControl::RightTrigger) {
+            const auto axis = *control == game::PadControl::LeftTrigger ? SDL_GAMEPAD_AXIS_LEFT_TRIGGER : SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
+            SDL_SetJoystickVirtualAxis(joystick(), axis, down ? SDL_JOYSTICK_AXIS_MAX : SDL_JOYSTICK_AXIS_MIN);
+            return;
+        }
+        // The buttons up to the D-pad keep SDL's order.
+        SDL_SetJoystickVirtualButton(joystick(), static_cast<int>(*control), down);
+    });
+    _console->registerCommand("padaxis", "virtual pad: set a stick axis, from -1 to 1 with down and right positive", [joystick](const auto &args) {
+        static const std::map<std::string, SDL_GamepadAxis> axes {
+            {"leftx", SDL_GAMEPAD_AXIS_LEFTX}, {"lefty", SDL_GAMEPAD_AXIS_LEFTY}, {"rightx", SDL_GAMEPAD_AXIS_RIGHTX}, {"righty", SDL_GAMEPAD_AXIS_RIGHTY}};
+        auto name = args[1];
+        auto value = args[2];
+        auto axis = name ? axes.find(boost::to_lower_copy(std::string(*name))) : axes.end();
+        if (axis == axes.end() || !value) {
+            throw std::invalid_argument("usage: padaxis <LeftX|LeftY|RightX|RightY> <value from -1 to 1>");
+        }
+        const float v = std::clamp(std::stof(std::string(*value)), -1.0f, 1.0f);
+        const auto raw = static_cast<Sint16>(v < 0.0f ? v * 32768.0f : v * 32767.0f);
+        SDL_SetJoystickVirtualAxis(joystick(), axis->second, raw);
+    });
+    _console->registerCommand("padremove", "virtual pad: unplug it", [this](const auto &) {
+        if (_virtualPadId != 0) {
+            SDL_DetachVirtualJoystick(_virtualPadId);
+            _virtualPadId = 0;
+        }
+    });
+}
+
 void Engine::initAutomationCommands() {
+    initVirtualPadCommands();
     _console->registerCommand("pause", "pause command-file execution for a number of rendered frames", [this](const auto &args) {
         auto frames = args.template get<int>(1);
         if (!frames || *frames < 1) {
@@ -481,6 +675,26 @@ void Engine::processEvents(bool &quit) {
         if (sdlEvent.type == SDL_EVENT_QUIT) {
             quit = true;
             break;
+        }
+        // Pads come and go whatever the window, and only the open pad's
+        // buttons and sticks are passed on, to the game alone.
+        if (sdlEvent.type == SDL_EVENT_GAMEPAD_ADDED) {
+            openGamepad(sdlEvent.gdevice.which);
+            continue;
+        }
+        if (sdlEvent.type == SDL_EVENT_GAMEPAD_REMOVED) {
+            closeGamepad(sdlEvent.gdevice.which);
+            continue;
+        }
+        if (sdlEvent.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || sdlEvent.type == SDL_EVENT_GAMEPAD_BUTTON_UP ||
+            sdlEvent.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
+            const SDL_JoystickID which = sdlEvent.type == SDL_EVENT_GAMEPAD_AXIS_MOTION ? sdlEvent.gaxis.which : sdlEvent.gbutton.which;
+            if (_gamepad && which == _gamepadId) {
+                if (auto event = eventFromSDLEvent(sdlEvent)) {
+                    unhandled.push(*event);
+                }
+            }
+            continue;
         }
         if (_options.graphics.headless) {
             if (_window->isAssociatedWith(sdlEvent) && _window->handle(sdlEvent) && _window->isCloseRequested()) {

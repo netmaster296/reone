@@ -1857,25 +1857,40 @@ bool Module::handleKeyDown(const input::KeyEvent &event) {
         if (event.repeat) {
             return true;
         }
-        if (auto selected = _area->selectedObject()) {
-            onObjectClick(selected, false);
+        defaultActionOnSelected();
+        return true;
+    } else if (_game.comboCombat() && (keybinds.heavyAttack.check(event.code) || keybinds.areaAttack.check(event.code))) {
+        // Combo combat's heavy and area attacks, on the selected object. With
+        // combo combat off the keys do nothing.
+        if (!event.repeat) {
+            _game.sendComboAttackOnSelected(keybinds.heavyAttack.check(event.code) ? ComboVerb::Heavy : ComboVerb::Area);
         }
         return true;
     } else if (keybinds.cycleTargetLeft.check(event.code) || keybinds.cycleTargetRight.check(event.code)) {
-        // Either key ends the choice of a party member to use an item on.
-        _game.cancelPartyItemTarget();
-        if (_game.cameraType() != CameraType::ThirdPerson) {
-            return false;
-        }
-        _game.selectNearestObject(keybinds.cycleTargetLeft.check(event.code) ? 0 : 1);
-        // In combat mode a new target may pause play, whether or not one was found.
-        if (_game.partyCombatMode()) {
-            _game.requestAutoPause(AutoPauseReason::NewTargetSelected);
-        }
-        return true;
+        return cycleTarget(!keybinds.cycleTargetLeft.check(event.code));
     }
 
     return false;
+}
+
+void Module::defaultActionOnSelected() {
+    if (auto selected = _area->selectedObject()) {
+        onObjectClick(selected, false);
+    }
+}
+
+bool Module::cycleTarget(bool next) {
+    // Either way ends the choice of a party member to use an item on.
+    _game.cancelPartyItemTarget();
+    if (_game.cameraType() != CameraType::ThirdPerson) {
+        return false;
+    }
+    _game.selectNearestObject(next ? 1 : 0);
+    // In combat mode a new target may pause play, whether or not one was found.
+    if (_game.partyCombatMode()) {
+        _game.requestAutoPause(AutoPauseReason::NewTargetSelected);
+    }
+    return true;
 }
 
 } // namespace game

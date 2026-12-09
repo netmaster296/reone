@@ -390,6 +390,10 @@ public:
     static void clickCreature(Module &module, const std::shared_ptr<Creature> &creature);
     static void clickPlaceable(Module &module, const std::shared_ptr<Placeable> &placeable);
     static void addLevelStats(Creature &creature, int hitDie, int forcePoints);
+    // Give the creature a character model, as appearance.2da's model type B does.
+    static void setCharacterModel(Creature &creature);
+    // Give the object a scene node, as loading its model does.
+    static void setSceneNode(Object &object, std::shared_ptr<scene::SceneNode> node);
     static void setPerceptionRanges(
         Creature &creature,
         float sight,
@@ -553,6 +557,7 @@ public:
     MockClasses &classes() { return *_classes; }
     MockSpells &spells() { return *_spells; }
     MockPortraits &portraits() { return *_portraits; }
+    MockReputes &reputes() { return *_reputes; }
     CombatTables &combatTables() { return *_combatTables; }
     Races &races() { return *_races; }
 

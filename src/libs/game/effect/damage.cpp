@@ -905,6 +905,26 @@ int DamagePacket::total() const {
     return result;
 }
 
+void DamagePacket::scaleTotalTo(int amount) {
+    requireUnresolved();
+    const int full = total();
+    if (full <= 0 || amount >= full || _components.empty()) {
+        return;
+    }
+    amount = std::max(0, amount);
+    for (Component &component : _components) {
+        if (component.amount > 0) {
+            component.amount = static_cast<int>(static_cast<int64_t>(component.amount) * amount / full);
+        }
+    }
+    auto base = std::find_if(_components.begin(), _components.end(),
+                             [](const Component &component) { return !component.bonus; });
+    if (base == _components.end()) {
+        base = _components.begin();
+    }
+    base->amount += amount - total();
+}
+
 EffectApplicationResult DeathEffect::onApply(Object &object, EffectInstance &instance) {
     if (instance.restoring) {
         return EffectApplicationResult::Applied;

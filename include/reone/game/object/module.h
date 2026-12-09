@@ -207,6 +207,8 @@ public:
     const ModuleInfo &info() const { return _info; }
     std::shared_ptr<Area> area() const { return _area; }
     Player &player() { return *_player; }
+    /** Whether the module has the player's controls yet: a module made without its area loaded does not. */
+    bool hasPlayer() const { return _player != nullptr; }
     bool isPlayerMoving() const { return _player && _player->isMoving(); }
     /** The player's drive starts again from rest; a module without player controls has none. */
     void resetPlayerDrive() {
@@ -250,6 +252,15 @@ public:
      * object that ceases to exist receives none of them, and none is saved.
      */
     void dropPendingEvents(const Object &target);
+
+    /** The default action key's order: the selected object's click, unsounded. */
+    void defaultActionOnSelected();
+    /**
+     * The target cycling keys' order: the previous (\p next false) or next
+     * target near the leader. False when the camera is not the third-person
+     * one, which cycles nothing.
+     */
+    bool cycleTarget(bool next);
 
 private:
     friend class ModuleSnapshotBuilder;

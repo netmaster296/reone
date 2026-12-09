@@ -90,6 +90,8 @@ const std::string kAutoLevelUpNPCsKey {"Auto Level Up NPCs"};
 const std::string kAutoSaveKey {"AutoSave"};
 const std::string kReverseMinigameYAxisKey {"Reverse Minigame YAxis"};
 const std::string kReverseInGameYAxisKey {"Reverse Ingame YAxis"};
+const std::string kComboCombatKey {"Combo Combat"};
+const std::string kGamepadKey {"Gamepad"};
 const std::string kReverseMouseButtonsKey {"Reverse Mouse Buttons"};
 const std::string kMouseSensitivityKey {"Mouse Sensitivity"};
 
@@ -103,7 +105,7 @@ const std::array<std::pair<std::string_view, bool AutoPauseOptions::*>, 6> kAuto
     {"New Target Selected", &AutoPauseOptions::newTargetSelected},
 }};
 
-const std::array<std::pair<std::string_view, Keybind KeybindOptions::*>, 15> kKeybindOptionsKeys {{
+const std::array<std::pair<std::string_view, Keybind KeybindOptions::*>, 17> kKeybindOptionsKeys {{
     {"moveForward", &KeybindOptions::moveForward},
     {"moveBackward", &KeybindOptions::moveBackward},
     {"moveLeft", &KeybindOptions::moveLeft},
@@ -119,6 +121,8 @@ const std::array<std::pair<std::string_view, Keybind KeybindOptions::*>, 15> kKe
     {"cancelCombat", &KeybindOptions::cancelCombat},
     {"defaultAction", &KeybindOptions::defaultAction},
     {"pause", &KeybindOptions::pause},
+    {"heavyAttack", &KeybindOptions::heavyAttack},
+    {"areaAttack", &KeybindOptions::areaAttack},
 }};
 
 std::string trim(const std::string &s) {
@@ -223,6 +227,23 @@ public:
         return result;
     }
 
+    /** The keys a section sets, each with the text it last sets it to, trimmed. */
+    std::map<std::string, std::string> texts(const std::string &section) const {
+        std::map<std::string, std::string> result;
+        std::string current;
+        for (const auto &line : _lines) {
+            if (auto header = sectionHeader(line)) {
+                current = *header;
+                continue;
+            }
+            auto key = keyOf(line);
+            if (current == section && !key.empty()) {
+                result[key] = trim(line.substr(line.find('=') + 1));
+            }
+        }
+        return result;
+    }
+
     /** Whether a key in a section is on: any number but zero. None when the key is absent. */
     std::optional<bool> flag(const std::string &section, const std::string &key) const {
         auto value = number(section, key);
@@ -238,8 +259,10 @@ public:
     std::optional<Keybind> keybind(const std::string &section, const std::string &keyPrefix) const {
         auto value = Keybind();
 
-        if (exists(section)) {
-            value.keyCode = static_cast<input::KeyCode>(number(section, str(boost::format("%sKeyCode") % keyPrefix)).value_or(0));
+        // A section written before a key was added keeps that key's default.
+        const auto keyCode = exists(section) ? number(section, str(boost::format("%sKeyCode") % keyPrefix)) : std::nullopt;
+        if (keyCode) {
+            value.keyCode = static_cast<input::KeyCode>(*keyCode);
             value.keyCodeAlt = static_cast<input::KeyCode>(number(section, str(boost::format("%sKeyCodeAlt") % keyPrefix)).value_or(0));
         } else {
             return std::nullopt;
@@ -519,6 +542,10 @@ void saveUnlockedPlanetSongs(const std::filesystem::path &path, int songs) {
     configuration.write(path);
 }
 
+std::map<std::string, std::string> loadConfigurationSection(const std::filesystem::path &path, const std::string &section) {
+    return ConfigurationFile::read(path).texts(section);
+}
+
 int loadGameCompleted(const std::filesystem::path &path, int completed) {
     return ConfigurationFile::read(path).number(kGameOptionsSection, kGameCompletedKey).value_or(completed);
 }
@@ -537,6 +564,8 @@ GameplayOptions GameplayOptions::load(const std::filesystem::path &path) {
     result.autoSave = configuration.bit(kGameOptionsSection, kAutoSaveKey).value_or(result.autoSave);
     result.reverseMinigameYAxis = configuration.bit(kGameOptionsSection, kReverseMinigameYAxisKey).value_or(result.reverseMinigameYAxis);
     result.reverseInGameYAxis = configuration.bit(kGameOptionsSection, kReverseInGameYAxisKey).value_or(result.reverseInGameYAxis);
+    result.comboCombat = configuration.bit(kGameOptionsSection, kComboCombatKey).value_or(result.comboCombat);
+    result.gamepad = configuration.bit(kGameOptionsSection, kGamepadKey).value_or(result.gamepad);
     return result;
 }
 
@@ -548,6 +577,7 @@ void GameplayOptions::save(const std::filesystem::path &path) const {
                                                {kAutoSaveKey, autoSave ? 1 : 0},
                                                {kReverseMinigameYAxisKey, reverseMinigameYAxis ? 1 : 0},
                                                {kReverseInGameYAxisKey, reverseInGameYAxis ? 1 : 0},
+                                               {kComboCombatKey, comboCombat ? 1 : 0},
                                            });
     configuration.write(path);
 }

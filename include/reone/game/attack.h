@@ -27,6 +27,7 @@
 #include <vector>
 
 #include "reone/game/combatfeedback.h"
+#include "reone/game/combos.h"
 #include "reone/game/effect/damage.h"
 #include "reone/game/runtimeref.h"
 #include "reone/game/types.h"
@@ -353,6 +354,8 @@ struct AttackBonusBreakdown {
     int inspireFollowersBonus {0};
     int leaderCharismaBonus {0};
     int crushOppositionPenalty {0};
+    /** The modifier of a combo heavy or area attack. */
+    int comboModifier {0};
 
     int total() const {
         return baseAttackBonus +
@@ -372,7 +375,8 @@ struct AttackBonusBreakdown {
                effectBonus +
                inspireFollowersBonus +
                leaderCharismaBonus +
-               crushOppositionPenalty;
+               crushOppositionPenalty +
+               comboModifier;
     }
 };
 
@@ -466,10 +470,50 @@ struct DamageBreakdown {
 };
 
 /**
+ * What a combo heavy or area attack changes in the round it is rolled for. A
+ * light attack, and any attack outside combo combat, changes nothing.
+ */
+struct ComboAttackTerms {
+    ComboVerb verb {ComboVerb::Light};
+    /** Added to every attack roll of the round. */
+    int attackModifier {0};
+    /** Added to each hit's damage, as a feat's damage bonus is. */
+    int damageBonus {0};
+    /** Each hit deals half its damage, rounded down, at least 1. */
+    bool halfDamage {false};
+    /** The round is one strike: its other attacks are given up. */
+    bool singleAttack {false};
+};
+
+/**
  * Make and collect multiple attacks, but delay damage effects until later.
  */
 class AttackBuffer {
 public:
+    /** The terms the next rounds of this buffer are rolled with. */
+    void setComboTerms(const ComboAttackTerms &terms) { _comboTerms = terms; }
+    const ComboAttackTerms &comboTerms() const { return _comboTerms; }
+
+    /**
+     * Strike \p target as another victim of this round's area swing: its own
+     * round of one attack, rolled now with this buffer's combo terms, its hit
+     * timed and released with this buffer's. The attacker's attack target
+     * stays this buffer's.
+     *
+     * @return false when an effect applied while rolling retired the round
+     */
+    bool addAreaVictim(Creature &attacker, Object &target);
+    /** The other victims of this round's area swing. */
+    size_t areaVictimCount() const { return _areaVictims.size(); }
+    /** The result of the area swing's other victim at \p index. */
+    AttackResultType areaVictimResult(size_t index) const;
+    /** The other victim at \p index; none once it is gone. */
+    std::shared_ptr<Object> areaVictim(size_t index) const;
+    /**
+     * Release the other victims' hits as signalReadyMelee does this buffer's.
+     */
+    void signalReadyAreaVictims(uint32_t run, bool flush, Game &game, ServicesView &services, Creature &attacker);
+
     enum class Source {
         Main,
         Offhand,
@@ -960,6 +1004,18 @@ private:
      * in progress stops.
      */
     uint64_t _signalGeneration {0};
+
+    /** The combo terms the rounds are rolled with. They are not saved. */
+    ComboAttackTerms _comboTerms;
+    /** Building a victim of another buffer's area swing: the attacker's attack target is left alone. */
+    bool _areaVictimRound {false};
+
+    /** Another victim of an area swing, with its own round. They are not saved. */
+    struct AreaVictim {
+        RuntimeObjectRef<Object> target;
+        std::shared_ptr<AttackBuffer> attacks;
+    };
+    std::vector<AreaVictim> _areaVictims;
 };
 
 class AttackSchedule {
@@ -1107,6 +1163,15 @@ struct PhysicalAttackSwing {
     bool ranged {false};
     /** The feat the swing shows; none for a plain one. */
     FeatType attackType {FeatType::Invalid};
+    /** The combo verb the swing was made with, after any fallback. */
+    ComboVerb verb {ComboVerb::Light};
+    /** The chain step a light swing played; -1 when it played no chain step. */
+    int comboStep {-1};
+    /**
+     * The vanilla row the swing played because the attacker's model lacks its
+     * moveset clip; -1 when it played no such row.
+     */
+    int comboFallbackRow {-1};
 };
 
 /**
@@ -1163,7 +1228,24 @@ private:
 std::optional<PhysicalAttackSwing> beginPhysicalAttack(
     Creature &attacker, Object &target,
     const IAnimations &animations, AttackBuffer &attacks,
-    FeatType feat = FeatType::Invalid, bool engages = true, bool swings = true);
+    FeatType feat = FeatType::Invalid, bool engages = true, bool swings = true,
+    ComboVerb verb = ComboVerb::Light);
+
+/**
+ * The verb a plain melee attack by \p attacker is made with when \p requested
+ * is asked for: the request while the attacker has a moveset (see
+ * comboMovesetFor) with a row for the verb, else a light attack. The area
+ * attack's gate is not tested here.
+ */
+ComboVerb availableComboVerb(const Creature &attacker, ComboVerb requested);
+
+/**
+ * The moveset \p attacker's plain melee attacks use, or nullptr when they keep
+ * their vanilla rows: combo combat is off, the attacker has a creature model,
+ * or its weapon has no wield family. Otherwise its form's moveset for the
+ * family, else the family's base moveset; \p base, when given, says which.
+ */
+const ComboChain *comboMovesetFor(const Creature &attacker, bool *base = nullptr);
 
 /**
  * Release the hits and discharges of a swung attack that have come due with

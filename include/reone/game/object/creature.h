@@ -29,6 +29,7 @@
 #include "reone/audio/clip.h"
 #include "reone/audio/source.h"
 #include "reone/game/attack.h"
+#include "reone/game/combos.h"
 #include "reone/graphics/lipanimation.h"
 #include "reone/resource/format/2dareader.h"
 #include "reone/resource/format/gffreader.h"
@@ -1246,6 +1247,9 @@ public:
     int assignedPuppet() const { return _assignedPuppet; }
     bool isPuppet() const { return _puppet; }
     CombatForm currentForm() const { return _currentForm; }
+    /** The live combo state of chained light attacks; transient, never saved. */
+    ComboTracker &comboTracker() { return _comboTracker; }
+    const ComboTracker &comboTracker() const { return _comboTracker; }
     CombatStance combatStance() const { return _combatStance; }
     void setCombatStance(CombatStance stance);
     /**
@@ -1337,7 +1341,10 @@ public:
     void setAIStyle(NPCAIStyle style) { _aiStyle = style; }
     void setAssignedPuppet(int puppet) { _assignedPuppet = puppet; }
     void setPuppet(bool puppet) { _puppet = puppet; }
-    void setCurrentForm(CombatForm form) { _currentForm = form; }
+    void setCurrentForm(CombatForm form) {
+        _currentForm = form;
+        _comboTracker.setForm(form);
+    }
     bool isStealthed() const { return _stealthMode; }
     /**
      * Whether the creature, following the party's leader, was within 5 m of
@@ -2906,6 +2913,7 @@ private:
     bool _levelUpChimeArmed {true};
     int _joiningXP {0};
     CombatForm _currentForm {CombatForm::None};
+    ComboTracker _comboTracker;
     AutoBalanceContext _autoBalanceContext;
     ForceResistanceState _forceResistance;
     bool _autoBalancePlayerLevelAtSpawnSet {false};

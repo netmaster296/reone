@@ -101,6 +101,9 @@ std::unique_ptr<Options> OptionsParser::parse() {
 
     options_description descCmdLine {"Usage"};
     descCmdLine.add(descCommon);
+    // Not read from the configuration: a test switch belongs to the run.
+    descCmdLine.add_options()("gamepad-virtual", value<bool>()->default_value(false),
+                              "test runs: start no driver for real pads, attach a virtual pad and open no other");
 
     // Parse command line and configuration file
 
@@ -183,6 +186,7 @@ std::unique_ptr<Options> OptionsParser::parse() {
     options->logging = parseLogSpec(vars["logsev"].as<std::string>());
 
     options->commandsFile = vars["commands-file"].as<std::string>();
+    options->gamepadVirtual = vars["gamepad-virtual"].as<bool>();
 
     return options;
 }

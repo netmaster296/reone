@@ -354,6 +354,11 @@ void CastSpellAction::execute(std::shared_ptr<Action> self, Object &actor, float
     }
     if (_instantSpell) {
         if (creature) {
+            // An instant power breaks the chain too; it has no animation to
+            // wait for, so the break is concluded as the cast finishes below.
+            if (!_item) {
+                breakComboChain(*creature);
+            }
             creature->beginSpellActivity(static_cast<int>(_spell->type), _item.has_value());
             _game.combat().beginInstantCast(self, *creature, _target);
         }
@@ -393,6 +398,12 @@ void CastSpellAction::execute(std::shared_ptr<Action> self, Object &actor, float
     case SpellSchedule::Conjure: {
         publishSpellContext(actor);
         _started = true;
+        // A power breaks a running light-attack chain as it starts; the chain
+        // is reset once the power's animation has run to its end (see
+        // finish). An item use is not a power and leaves the chain as it is.
+        if (creature && !_item) {
+            breakComboChain(*creature);
+        }
         // An item use cannot be cleared once it has started.
         if (_item) {
             setClearable(false);
@@ -641,6 +652,15 @@ void CastSpellAction::releaseMovementRestriction(Object &caster) {
     _ownsMovementRestriction = false;
 }
 
+void CastSpellAction::breakComboChain(Creature &caster) {
+    auto &tracker = caster.comboTracker();
+    tracker.breakByForcePower();
+    if (tracker.breakPending()) {
+        debug(LogChannel::Combat, "combo: attacker=%s power %d started at step %d: chain broken until it finishes",
+              caster.tag(), static_cast<int>(_spell->type), tracker.step());
+    }
+}
+
 void CastSpellAction::finish(Object &caster, bool keepCastHold) {
     if (!isCompleted()) {
         debug(LogChannel::Combat, "Spell finished: actor=%u spell=%d committed=%d released=%d", caster.id(), static_cast<int>(_spell->type), _committed, _dispatched);
@@ -659,6 +679,14 @@ void CastSpellAction::finish(Object &caster, bool keepCastHold) {
     _services.game.projectiles.cancelSpell(_presentationId);
     if (creature && !keepCastHold) {
         creature->releaseCastAnimation();
+    }
+    // The power's animation has ended, or the power was given up after it
+    // started: the chain it broke is reset, and the next light attack starts
+    // at the chain's first step.
+    if (creature && !_item && !isCompleted() && creature->comboTracker().breakPending()) {
+        creature->comboTracker().concludeBreak();
+        debug(LogChannel::Combat, "combo: attacker=%s power %d finished: chain reset, next light attack starts at step 0",
+              creature->tag(), static_cast<int>(_spell->type));
     }
     // A spell that ends before its release takes its conjure visuals with it.
     if (creature && _started && !_dispatched && !_item && !isCompleted()) {

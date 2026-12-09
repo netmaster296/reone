@@ -920,6 +920,11 @@ void Game::init() {
     }
     _options.game.mouse = MouseOptions::load(_options.game.configurationPath);
     _options.game.gameplay = GameplayOptions::load(_options.game.configurationPath);
+    std::vector<std::string> gamepadProblems;
+    _gamepad.setBindings(GamepadBindings::load(_options.game.configurationPath, &gamepadProblems));
+    for (const auto &problem : gamepadProblems) {
+        warn(problem);
+    }
     _options.game.moviesShown = loadMoviesShown(_options.game.configurationPath);
     _options.game.unlockedPlanetSongs = loadUnlockedPlanetSongs(_options.game.configurationPath);
     _options.game.gameCompleted = loadGameCompleted(_options.game.configurationPath, _options.game.gameCompleted);
@@ -1132,7 +1137,7 @@ void Game::registerConsoleCommand(std::string name, std::string description, Con
         "professionaltools", "killroom", "setability", "setskill",
         "addfeat", "removefeat", "addspell", "removespell",
         "castspellatobject", "opendoor", "closedoor",
-        "giveitem", "heal", "invulnerability", "whereami"};
+        "giveitem", "heal", "invulnerability", "whereami", "setform", "equipitem"};
     bool marksCheatUsed = cheatCommands.count(name) != 0;
     _console.registerCommand(
         name, description,
@@ -1187,6 +1192,7 @@ void Game::initConsole() {
     registerConsoleCommand("selectobjectbyid", "select an object by id", &Game::consoleSelectObjectById);
     registerConsoleCommand("selectobjectbytag", "select an object by tag", &Game::consoleSelectObjectByTag);
     registerConsoleCommand("selectleader", "select the party leader", &Game::consoleSelectLeader);
+    registerConsoleCommand("selectnone", "let go of the selection the console pinned; play's targeting picks again", &Game::consoleSelectNone);
     registerConsoleCommand("setfaction", "change faction of a creature", &Game::consoleSetFaction);
     registerConsoleCommand("setposition", "change position of a creature", &Game::consoleSetPosition);
     registerConsoleCommand("professionaltools", "add various combat items to the inventory", &Game::consoleProfessionalTools);
@@ -1196,6 +1202,12 @@ void Game::initConsole() {
     registerConsoleCommand("autoskipreplies", "add a sequence of replies to pick", &Game::consoleAutoSkipReplies);
     registerConsoleCommand("startconversation", "start a conversation with the selected object or a DLG resref", &Game::consoleStartConversation);
     registerConsoleCommand("cutsceneattack", "attack an object by id with a pre-determined animation and result", &Game::consoleCutsceneAttack);
+    registerConsoleCommand("combocombat", "turn combo combat on or off, or print whether it is on: combocombat [on|off]", &Game::consoleComboCombat);
+    registerConsoleCommand("combostate", "print the combo state of the selected creature, or of the leader", &Game::consoleComboState);
+    registerConsoleCommand("comboattack", "order a combo attack on the selected object: comboattack light|heavy|area [attacker_id]", &Game::consoleComboAttack);
+    registerConsoleCommand("setform", "set the combat form of the selected creature, or of the leader, by its power id: setform <id>", &Game::consoleSetForm);
+    registerConsoleCommand("equipitem", "create an item and equip it on the selected creature, or on the leader, in place of what the slot holds; none empties the hand: equipitem <resref>|none [left]", &Game::consoleEquipItem);
+    registerConsoleCommand("padstate", "print the gamepad's state and what it steers", &Game::consolePadState);
     registerConsoleCommand("setability", "set ability value (strength, dexterity, etc.)", &Game::consoleSetAbility);
     registerConsoleCommand("setskill", "set skill value (computer use, repair, etc.)", &Game::consoleSetSkill);
     registerConsoleCommand("addfeat", "add feat by type", &Game::consoleAddOrRemoveFeat);
@@ -1285,6 +1297,19 @@ bool Game::isCoolingDown(const input::Event &event) {
 // control the screens shown find under it, or on none; a move no screen
 // follows starts the tooltip's wait again.
 bool Game::handle(const input::Event &event) {
+    // The pad's events feed its mapping whatever holds the input, so that it
+    // always knows what is held; what it orders goes where the keys and the
+    // mouse go, once a frame (updateGamepad).
+    switch (event.type) {
+    case input::EventType::GamepadButtonDown:
+        return handleGamepadButtonDown(event.gamepadButton);
+    case input::EventType::GamepadButtonUp:
+        return handleGamepadButtonUp(event.gamepadButton);
+    case input::EventType::GamepadAxisMotion:
+        return handleGamepadAxisMotion(event.gamepadAxisMotion);
+    default:
+        break;
+    }
     // With the mouse buttons reversed, each acts as the other.
     const bool button = event.type == input::EventType::MouseButtonDown || event.type == input::EventType::MouseButtonUp;
     if (button && _options.game.mouse.reverseButtons &&
@@ -1357,21 +1382,6 @@ bool Game::handleInput(const input::Event &event) {
     }
 
     switch (event.type) {
-    case input::EventType::GamepadButtonDown:
-        if (handleGamepadButtonDown(event.gamepadButton)) {
-            return true;
-        }
-        break;
-    case input::EventType::GamepadButtonUp:
-        if (handleGamepadButtonUp(event.gamepadButton)) {
-            return true;
-        }
-        break;
-    case input::EventType::GamepadAxisMotion:
-        if (handleGamepadAxisMotion(event.gamepadAxisMotion)) {
-            return true;
-        }
-        break;
     case input::EventType::KeyDown:
         if (handleKeyDown(event.key)) {
             return true;
@@ -1448,6 +1458,7 @@ std::optional<glm::ivec2> Game::consumePointerWarp() {
 // The frame runs as play stood when it began, input handled before it
 // included; a pause asked for during it is taken at its end.
 void Game::update(float frameTime) {
+    updateGamepad(frameTime);
     updateFrame(frameTime);
     applyPauseRequest();
 }
@@ -1810,15 +1821,140 @@ void Game::renderGamma() {
 }
 
 bool Game::handleGamepadButtonDown(const input::GamepadButtonEvent &event) {
-    return false;
+    _gamepad.buttonDown(event.button, _gamepadClock);
+    return true;
 }
 
 bool Game::handleGamepadButtonUp(const input::GamepadButtonEvent &event) {
-    return false;
+    _gamepad.buttonUp(event.button, _gamepadClock);
+    return true;
 }
 
 bool Game::handleGamepadAxisMotion(const input::GamepadAxisMotionEvent &event) {
-    return false;
+    _gamepad.axis(event.axis, event.value, _gamepadClock);
+    return true;
+}
+
+void Game::onGamepadRemoved() {
+    _gamepad.deviceRemoved();
+}
+
+bool Game::gamepadPlays() const {
+    return _module && _screen == Screen::InGame && !_movie && !_credits && !topShownPopup() && !_freeLook && _hud &&
+           getScreenGUI() == _hud.get();
+}
+
+// The pad's left stick steers the leader as the movement keys do and its
+// right stick turns the camera as the turn keys do and zooms it as the wheel
+// does, in play. On every other screen the left stick and the D-pad move the
+// pointer, which is the game's own: the system cursor is not moved.
+void Game::updateGamepad(float frameTime) {
+    _gamepadClock += frameTime;
+    const bool plays = gamepadPlays();
+    _gamepad.setMode(plays ? PadMode::Play : PadMode::Pointer);
+    _gamepad.update(_gamepadClock);
+    for (const auto &order : _gamepad.takeOrders()) {
+        if (isPointerAction(order.action)) {
+            runGamepadPointerOrder(order);
+        } else if (gamepadPlays()) {
+            runGamepadAction(order.action);
+        }
+    }
+    const bool steers = plays && !_playerInputBlocked;
+    if (_module) {
+        if (_module->hasPlayer()) {
+            const PadMove move = steers ? _gamepad.move() : PadMove();
+            _module->player().setStickSteering(move.direction, move.walk);
+        }
+        auto camera = _module->area() ? _module->area()->getCamera<ThirdPersonCamera>(CameraType::ThirdPerson) : nullptr;
+        if (camera) {
+            const glm::vec2 look = steers && _cameraType == CameraType::ThirdPerson ? _gamepad.rightStick() : glm::vec2(0.0f);
+            camera->setStickTurn(look.x < 0.0f ? -1 : (look.x > 0.0f ? 1 : 0));
+            if (look.y != 0.0f) {
+                camera->zoomByNotches(look.y * kPadZoomNotchesPerSecond * frameTime);
+            }
+        }
+    }
+    if (!plays) {
+        const glm::ivec2 motion = _gamepad.takePointerMotion(frameTime);
+        if (motion != glm::ivec2(0)) {
+            const glm::ivec2 from = _pointer->position();
+            const glm::ivec2 to = glm::clamp(from + motion, glm::ivec2(0),
+                                             glm::ivec2(_options.graphics.width - 1, _options.graphics.height - 1));
+            handle(input::Event::newMouseMotion(input::MouseMotionEvent {
+                to.x, to.y, static_cast<float>(to.x - from.x), static_cast<float>(to.y - from.y)}));
+        }
+    }
+}
+
+// The play orders call what their keys and HUD buttons call.
+void Game::runGamepadAction(PadAction action) {
+    if (!_module || !_module->area() || _playerInputBlocked || _module->area()->transitionPending()) {
+        return;
+    }
+    debug(LogChannel::Input, "gamepad: %s", padActionName(action));
+    switch (action) {
+    case PadAction::DefaultAction:
+        _module->defaultActionOnSelected();
+        break;
+    case PadAction::HeavyAttack:
+    case PadAction::AreaAttack:
+        // Without combo combat both are a plain attack: the default action.
+        if (comboCombat()) {
+            sendComboAttackOnSelected(action == PadAction::HeavyAttack ? ComboVerb::Heavy : ComboVerb::Area);
+        } else {
+            _module->defaultActionOnSelected();
+        }
+        break;
+    case PadAction::ClearOneAction:
+        clearOneAction();
+        break;
+    case PadAction::Pause:
+        pressPauseKey();
+        break;
+    case PadAction::PreviousTarget:
+    case PadAction::NextTarget:
+        _module->cycleTarget(action == PadAction::NextTarget);
+        break;
+    case PadAction::NextLeader:
+        _party.pressChangeCharacter();
+        break;
+    case PadAction::SoloMode:
+        showSoloModeQuery(false);
+        break;
+    case PadAction::OptionsMenu:
+        openInGameMenu(InGameMenuTab::Options);
+        break;
+    case PadAction::Map:
+        openInGameMenu(InGameMenuTab::Map);
+        break;
+    case PadAction::Stealth:
+        requestStealth();
+        break;
+    case PadAction::CameraReset:
+        if (auto leader = _party.getLeader(); leader && _cameraType == CameraType::ThirdPerson) {
+            if (auto camera = _module->area()->getCamera<ThirdPersonCamera>(CameraType::ThirdPerson)) {
+                camera->turnBehind(leader->getFacing());
+            }
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+// A click goes to the screens as the left button's, whichever button the
+// mouse's reversal makes the left; going back is Escape's press and release.
+void Game::runGamepadPointerOrder(const PadOrder &order) {
+    debug(LogChannel::Input, "gamepad: %s %s", padActionName(order.action), order.pressed ? "pressed" : "released");
+    const glm::ivec2 at = _pointer->position();
+    if (order.action == PadAction::PointerClick) {
+        const input::MouseButtonEvent button {input::MouseButton::Left, order.pressed, 1, at.x, at.y};
+        handleInput(order.pressed ? input::Event::newMouseButtonDown(button) : input::Event::newMouseButtonUp(button));
+    } else if (order.action == PadAction::PointerBack) {
+        const input::KeyEvent key {order.pressed, input::KeyCode::Escape, 0, false};
+        handleInput(order.pressed ? input::Event::newKeyDown(key) : input::Event::newKeyUp(key));
+    }
 }
 
 bool Game::handleKeyDown(const input::KeyEvent &event) {
@@ -2231,6 +2367,9 @@ void Game::restorePartyTransitionState(std::vector<PartyTransitionState> &states
         creature->refillForceShieldPools();
         // A member arrives with its hand items unlit and unheld.
         creature->resetHandPower();
+        // A combo chain does not carry across the change: the next light
+        // attack opens a new one.
+        creature->comboTracker().endChain();
     }
 }
 
@@ -7990,7 +8129,7 @@ bool Game::prepareMenuAttack(Creature &attacker, const std::shared_ptr<Object> &
 static constexpr char kNihilusTag[] = "darthnihilus";
 static constexpr int kNihilusUnassailableBoolean = 52;
 
-void Game::sendAttack(Creature &attacker, const std::shared_ptr<Object> &target, FeatType feat) {
+void Game::sendAttack(Creature &attacker, const std::shared_ptr<Object> &target, FeatType feat, ComboVerb verb) {
     if (!target) {
         return;
     }
@@ -8003,6 +8142,10 @@ void Game::sendAttack(Creature &attacker, const std::shared_ptr<Object> &target,
     }
     if (auto action = _combat.scheduleAttack(attacker, target, feat)) {
         action->setUserAction(true);
+        // A heavy or area order is a plain attack that carries its verb.
+        if (auto *attack = dyn_cast<AttackObjectAction>(action.get()); attack && feat == FeatType::Invalid) {
+            attack->setComboVerb(verb);
+        }
     }
     // TSL party members with no attack target of their own join an attack on a
     // creature, at once and in front of anything else. Each of them remembers
@@ -11803,6 +11946,12 @@ void Game::consoleSelectLeader(const ConsoleArgs &args) {
     getConsoleArea()->selectObject(getConsoleLeader(), /*force=*/true);
 }
 
+// The selection the console pinned is let go: play's targeting picks again.
+void Game::consoleSelectNone(const ConsoleArgs &args) {
+    consoleCheckUsage(args, 0, 0, "");
+    getConsoleArea()->selectObject(nullptr);
+}
+
 void Game::consoleSetFaction(const ConsoleArgs &args) {
     consoleCheckUsage(args, 1, 1, "number");
     Faction faction = args.getEnum<Faction>(1).value();
@@ -12001,6 +12150,172 @@ void Game::consoleCutsceneAttack(const ConsoleArgs &args) {
 
     const CutsceneAttack cutscene {args.get<int>(2).value(), args.get<int>(3).value(), args.get<int>(4).value()};
     _combat.scheduleAttack(*actor, target, FeatType::Invalid, cutscene);
+}
+
+bool Game::sendComboAttackOnSelected(ComboVerb verb) {
+    auto leader = _party.getLeader();
+    if (!leader || !_module || !_module->area()) {
+        return false;
+    }
+    auto selected = _module->area()->selectedObject();
+    if (!selected || selected == leader) {
+        return false;
+    }
+    // The order goes as the attack order of the menu does: a tutorial window
+    // may take it instead.
+    if (prepareMenuAttack(*leader, selected)) {
+        sendAttack(*leader, selected, FeatType::Invalid, verb);
+    }
+    return true;
+}
+
+std::string Game::comboStateLine(const Creature &creature) const {
+    const auto &tracker = creature.comboTracker();
+    bool baseMoveset = false;
+    const ComboChain *moveset = comboMovesetFor(creature, &baseMoveset);
+    const auto since = tracker.sinceLastAttack();
+    // Whether the leader regards the creature as an enemy, and how far away it is.
+    const auto leader = _party.getLeader();
+    const bool other = leader && leader.get() != &creature;
+    const int leaderEnemy = other ? (_services.game.reputes.getIsEnemy(*leader, creature) ? 1 : 0) : -1;
+    const float leaderDistance = other ? glm::distance(leader->position(), creature.position()) : 0.0f;
+    return str(boost::format("combo: tag=%s comboCombat=%d form=%u moveset=%s step=%d/%d live=%d stepsCompleted=%d "
+                             "sincePrevious=%.2f window=%.1f breakPending=%d heavy=%s area=%s areaCooldown=%.1f fp=%d/%d "
+                             "wield=%d model=%d hp=%d/%d plot=%d dialog=%d paused=%d autoPaused=%d pos=(%.2f %.2f %.2f) leaderEnemy=%d leaderDistance=%.2f") %
+               creature.tag() % (comboCombat() ? 1 : 0) % static_cast<unsigned>(creature.currentForm()) %
+               (moveset ? (baseMoveset ? "base" : "form") : "no") % tracker.step() % (moveset ? static_cast<int>(moveset->steps.size()) : 0) %
+               (tracker.stepsCompleted() > 0 ? 1 : 0) % tracker.stepsCompleted() % (since ? *since : -1.0) %
+               ComboTracker::windowSeconds() % (tracker.breakPending() ? 1 : 0) %
+               comboVerbName(availableComboVerb(creature, ComboVerb::Heavy)) %
+               comboVerbName(availableComboVerb(creature, ComboVerb::Area)) % tracker.areaCooldownLeft() %
+               creature.currentForce() % creature.maxForcePoints() % static_cast<int>(creature.getWieldType()) %
+               static_cast<int>(creature.modelType()) % creature.currentHitPoints() % creature.maxHitPoints() %
+               (creature.plotFlag() ? 1 : 0) % (isDialogUnderWay() ? 1 : 0) % (isPaused() ? 1 : 0) %
+               (isAutoPaused() ? 1 : 0) % creature.position().x %
+               creature.position().y % creature.position().z % leaderEnemy % leaderDistance);
+}
+
+void Game::consoleComboCombat(const ConsoleArgs &args) {
+    consoleCheckUsage(args, 0, 1, "[on|off]");
+    if (args[1]) {
+        auto mode = std::string(args[1].value());
+        if (boost::iequals(mode, "on")) {
+            setComboCombat(true);
+        } else if (boost::iequals(mode, "off")) {
+            setComboCombat(false);
+        } else {
+            throw std::runtime_error("Expected on or off");
+        }
+    }
+    const std::string line = str(boost::format("combocombat: %s") % (comboCombat() ? "on" : "off"));
+    _console.printLine(line);
+    info(line, LogChannel::Combat);
+}
+
+void Game::consoleComboState(const ConsoleArgs &args) {
+    consoleCheckUsage(args, 0, 0, "");
+    const std::string line = comboStateLine(*getConsoleTargetCreature());
+    _console.printLine(line);
+    info(line, LogChannel::Combat);
+}
+
+void Game::consoleComboAttack(const ConsoleArgs &args) {
+    consoleCheckUsage(args, 1, 2, "light|heavy|area [attacker_id]");
+    const auto verb = parseComboVerb(std::string(args[1].value()));
+    if (!verb) {
+        throw std::runtime_error("Expected light, heavy or area");
+    }
+    std::shared_ptr<Creature> attacker = getConsoleLeader();
+    if (auto id = args.get<uint32_t>(2)) {
+        attacker = std::dynamic_pointer_cast<Creature>(getObjectById(*id));
+        if (!attacker) {
+            throw std::runtime_error("Attacker must be a creature");
+        }
+    }
+    auto target = getConsoleArea()->selectedObject();
+    if (!target || target == attacker) {
+        throw std::runtime_error("Select the object to attack");
+    }
+    // The order is given as the player gives one: it starts party combat.
+    beginMenuAttack(*attacker);
+    sendAttack(*attacker, target, FeatType::Invalid, *verb);
+    info(str(boost::format("comboattack: %s orders %s on %s") % attacker->tag() % comboVerbName(*verb) % target->tag()),
+         LogChannel::Combat);
+}
+
+void Game::consoleSetForm(const ConsoleArgs &args) {
+    consoleCheckUsage(args, 1, 1, "id");
+    auto creature = getConsoleTargetCreature();
+    const auto form = args.get<int>(1);
+    if (!form) {
+        throw std::runtime_error("Invalid form: must be a number");
+    }
+    creature->setCurrentForm(static_cast<CombatForm>(*form));
+    info(str(boost::format("setform: %s form=%d") % creature->tag() % *form), LogChannel::Combat);
+}
+
+void Game::consoleEquipItem(const ConsoleArgs &args) {
+    consoleCheckUsage(args, 1, 2, "resref|none [left]");
+    auto creature = getConsoleTargetCreature();
+    const std::string resRef(args[1].value());
+    const bool left = args[2] && boost::iequals(std::string(args[2].value()), "left");
+    // The item, and the slot it goes to: the left hand when asked, else the
+    // body or the right hand. "none" empties the hand.
+    std::shared_ptr<Item> item;
+    int slot = left ? InventorySlots::leftWeapon : InventorySlots::rightWeapon;
+    if (!boost::iequals(resRef, "none")) {
+        // A blueprint that is not there would still make an item, of nothing.
+        if (!_services.resource.gffs.get(resRef, ResType::Uti)) {
+            throw std::runtime_error("Unknown item: " + resRef);
+        }
+        item = newItemFromBlueprint(resRef);
+        if (!left && item->isEquippable(InventorySlots::body)) {
+            slot = InventorySlots::body;
+        }
+    }
+    // What the slot holds goes to the creature's inventory.
+    if (auto previous = creature->getEquippedItem(slot); previous && previous != item) {
+        creature->moveEquippedItemTo(previous, *creature);
+    }
+    bool equipped = !item;
+    if (item) {
+        equipped = creature->equip(slot, item);
+        if (!equipped && item->isRuntimeLive()) {
+            destroyRuntimeObjectGraph(item);
+        }
+    }
+    const std::string line = str(boost::format("equipitem: %s %s %s wield=%d") % creature->tag() % resRef %
+                                 (equipped ? "equipped" : "not equipped") % static_cast<int>(creature->getWieldType()));
+    _console.printLine(line);
+    info(line, LogChannel::Combat);
+}
+
+void Game::consolePadState(const ConsoleArgs &args) {
+    const PadMove move = _gamepad.move();
+    const glm::vec2 look = _gamepad.rightStick();
+    std::string camera = "none";
+    std::string leaderText = "none";
+    std::string selected = "none";
+    if (_module && _module->area()) {
+        if (auto thirdPerson = _module->area()->getCamera<ThirdPersonCamera>(CameraType::ThirdPerson)) {
+            camera = str(boost::format("%.1f") % glm::degrees(thirdPerson->facing()));
+        }
+        if (auto object = _module->area()->selectedObject()) {
+            selected = str(boost::format("%s#%u") % object->tag() % object->id());
+        }
+    }
+    if (auto leader = _party.getLeader()) {
+        leaderText = str(boost::format("(%.2f, %.2f) facing=%.1f moving=%d") % leader->position().x % leader->position().y %
+                         glm::degrees(leader->getFacing()) % (leader->isDriven() ? 1 : 0));
+    }
+    const glm::ivec2 pointer = _pointer->position();
+    const std::string line = str(boost::format("padstate: mode=%s move=(%.2f, %.2f) walk=%d look=(%.2f, %.2f) camera=%s leader=%s "
+                                               "selected=%s paused=%d pointer=(%d, %d)") %
+                                 (_gamepad.mode() == PadMode::Play ? "play" : "pointer") % move.direction.x % move.direction.y %
+                                 (move.walk ? 1 : 0) % look.x % look.y % camera % leaderText % selected % (_paused ? 1 : 0) %
+                                 pointer.x % pointer.y);
+    _console.printLine(line);
+    info(line, LogChannel::Input);
 }
 
 void Game::consoleSetAbility(const ConsoleArgs &args) {

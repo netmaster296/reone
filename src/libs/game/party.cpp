@@ -156,14 +156,18 @@ bool Party::handleKeyDown(const input::KeyEvent &event) {
 
     switch (event.code) {
     case input::KeyCode::Tab:
-        // The change-character key sounds the accepted cue whether or not
-        // the lead moved.
-        selectNextStandingMember();
-        _game.services().game.guiSounds.play(_game.services().game.guiSounds.getActionAccepted());
+        pressChangeCharacter();
         return true;
     }
 
     return false;
+}
+
+// The change-character key sounds the accepted cue whether or not the lead
+// moved.
+void Party::pressChangeCharacter() {
+    selectNextStandingMember();
+    _game.services().game.guiSounds.play(_game.services().game.guiSounds.getActionAccepted());
 }
 
 bool Party::addAvailableMember(int npc, const std::string &blueprint) {

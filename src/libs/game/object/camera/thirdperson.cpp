@@ -155,17 +155,61 @@ bool ThirdPersonCamera::handleGamepadAxisMotion(const input::GamepadAxisMotionEv
 }
 
 bool ThirdPersonCamera::handleMouseWheel(const input::MouseWheelEvent &event) {
-    if (!_game.options().game.wheelZoom || _combat || _deathOrbit) {
+    if (!_game.options().game.wheelZoom) {
         return false;
     }
-    const float notches = event.physicalNotchesY();
-    if (notches == 0.0f) {
+    return zoomByNotches(event.physicalNotchesY());
+}
+
+// Forward notches, as the wheel rolled forward, bring the camera in. Combat
+// and the death view hold their own distance.
+bool ThirdPersonCamera::zoomByNotches(float notches) {
+    if (_combat || _deathOrbit || notches == 0.0f) {
         return false;
     }
-    // Rolling the wheel forward brings the camera in.
     const float zoom = glm::clamp(_game.followCameraZoom() * std::exp2(-kZoomStep * notches), kMinZoom, kMaxZoom);
     _game.setFollowCameraZoom(zoom);
     return true;
+}
+
+// The gamepad's right stick held to a side turns the camera as that side's
+// turn key held does, and at rest lets go as the key let go does.
+void ThirdPersonCamera::setStickTurn(int direction) {
+    direction = direction < 0 ? -1 : (direction > 0 ? 1 : 0);
+    if (direction == _stickTurn) {
+        return;
+    }
+    if (_stickTurn != 0) {
+        releaseTurnKey(_stickTurn < 0);
+    }
+    _stickTurn = direction;
+    if (direction != 0) {
+        // As TSL's turn keys, the stick ends the party-target mode.
+        if (_game.isTSL()) {
+            _game.cancelPartyItemTarget();
+        }
+        pressTurnKey(direction < 0);
+    }
+}
+
+void ThirdPersonCamera::turnBehind(float facing) {
+    releaseLookAt();
+    _facing = glm::mod(facing, glm::two_pi<float>());
+    updateSceneNode();
+}
+
+void ThirdPersonCamera::pressTurnKey(bool left) {
+    _rotateCCW = left;
+    _rotateCW = !left;
+    _rotationSpeed = kMinRotationSpeed;
+}
+
+void ThirdPersonCamera::releaseTurnKey(bool left) {
+    if (left) {
+        _rotateCCW = false;
+    } else {
+        _rotateCW = false;
+    }
 }
 
 // The scale eases toward the wheel's at a steady rate whatever the frame
@@ -194,16 +238,12 @@ bool ThirdPersonCamera::handleKeyDown(const input::KeyEvent &event) {
     }
     if (keybinds.cameraRotateLeft.check(event.code)) {
         if (!event.repeat) {
-            _rotateCCW = true;
-            _rotateCW = false;
-            _rotationSpeed = kMinRotationSpeed;
+            pressTurnKey(true);
             return true;
         }
     } else if (keybinds.cameraRotateRight.check(event.code)) {
         if (!event.repeat) {
-            _rotateCCW = false;
-            _rotateCW = true;
-            _rotationSpeed = kMinRotationSpeed;
+            pressTurnKey(false);
             return true;
         }
     } else if (event.code == input::KeyCode::LeftControl || event.code == input::KeyCode::RightControl) {
@@ -218,10 +258,10 @@ bool ThirdPersonCamera::handleKeyUp(const input::KeyEvent &event) {
     auto &keybinds = _game.options().game.activeKeybinds();
 
     if (keybinds.cameraRotateLeft.check(event.code)) {
-        _rotateCCW = false;
+        releaseTurnKey(true);
         return true;
     } else if (keybinds.cameraRotateRight.check(event.code)) {
-        _rotateCW = false;
+        releaseTurnKey(false);
         return true;
     } else if (event.code == input::KeyCode::LeftControl || event.code == input::KeyCode::RightControl) {
         _game.setMouseLookHeld(false);

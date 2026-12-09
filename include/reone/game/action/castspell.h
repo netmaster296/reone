@@ -195,6 +195,8 @@ protected:
 
 private:
     void finish(Object &caster, bool keepCastHold = false);
+    /** A power breaks the caster's light-attack chain as it starts. */
+    void breakComboChain(Creature &caster);
     /** Lifts the hold the cast put on its caster's movement, if it put one. */
     void releaseMovementRestriction(Object &caster);
     bool itemAvailable() const;

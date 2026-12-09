@@ -46,6 +46,7 @@
 #include "effect.h"
 #include "event.h"
 #include "floatingtext.h"
+#include "gamepad.h"
 #include "globalfade.h"
 #include "gui/conversationautoskip.h"
 #include "gui/popupcolors.h"
@@ -262,6 +263,14 @@ public:
     bool handle(const input::Event &event);
     void update(float frameTime);
     void render();
+
+    /**
+     * The engine's pad is gone: its sticks rest and its buttons are let go,
+     * and a pointer press it held is released.
+     */
+    void onGamepadRemoved();
+    /** The pad's mapping, as the game feeds it. */
+    const GamepadMapper &gamepad() const { return _gamepad; }
 
     /**
      * Report, and clear, whether a break in gameplay time has occurred since
@@ -1172,6 +1181,9 @@ public:
     /** Up and down are swapped for tilting the camera (TSL). */
     bool reverseInGameYAxis() const { return _options.game.gameplay.reverseInGameYAxis; }
     void setReverseInGameYAxis(bool on) { _options.game.gameplay.reverseInGameYAxis = on; }
+    /** Whether light attacks chain into per-form combo movesets. */
+    bool comboCombat() const { return _options.game.gameplay.comboCombat; }
+    void setComboCombat(bool on) { _options.game.gameplay.comboCombat = on; }
     /** The brightness, from 0 to kMaxBrightness. */
     int brightness() const { return _options.game.brightness; }
     /** Set the brightness, from 0 to kMaxBrightness; the frame's gamma follows at once. */
@@ -1378,9 +1390,19 @@ public:
      * The player's attack order: an attack on the attacker's round. In TSL,
      * party members with no attack target join an attack on a creature. Each
      * such member, and the attacker when it is attempting another target,
-     * remembers the order.
+     * remembers the order. A plain attack may carry a combo verb: a heavy or
+     * area attack is the same order, made with that verb when its round comes.
      */
-    void sendAttack(Creature &attacker, const std::shared_ptr<Object> &target, FeatType feat = FeatType::Invalid);
+    void sendAttack(Creature &attacker, const std::shared_ptr<Object> &target, FeatType feat = FeatType::Invalid,
+                    ComboVerb verb = ComboVerb::Light);
+    /**
+     * The heavy or area attack key: the controlled creature attacks the
+     * selected object with \p verb, as the attack order does. False when there
+     * is no leader or no selected object.
+     */
+    bool sendComboAttackOnSelected(ComboVerb verb);
+    /** One line telling a creature's combo state, as the combostate command prints it. */
+    std::string comboStateLine(const Creature &creature) const;
     int scaleDamageForDifficulty(int damage, const Object &target) const;
     /** TSL shifts trap detect and disarm DCs by -5 on easy and +5 on difficult. */
     int trapDifficultyModifier() const;
@@ -2475,6 +2497,10 @@ private:
      */
     std::optional<glm::ivec2> _containerPointerReturn;
     bool _showImGui {false};
+    /** The pad's mapping: its events in, its orders out each frame. */
+    GamepadMapper _gamepad;
+    /** The pad's clock: the frames' seconds summed, whatever the world's pace. */
+    double _gamepadClock {0.0};
 
     static constexpr uint32_t kFirstRuntimeObjectId = 2; // ids 0 and 1 are reserved
     uint32_t _nextObjectId {kFirstRuntimeObjectId};
@@ -2998,9 +3024,22 @@ private:
      */
     void tickSwoopRace(float dt);
 
+    /** The pad's events feed its mapping, whatever screen or box holds the input. */
     bool handleGamepadButtonDown(const input::GamepadButtonEvent &event);
     bool handleGamepadButtonUp(const input::GamepadButtonEvent &event);
     bool handleGamepadAxisMotion(const input::GamepadAxisMotionEvent &event);
+    /**
+     * Whether the pad plays: the module screen with the HUD on top, no movie,
+     * message box or credits over it and free look off. Elsewhere the pad
+     * moves the pointer.
+     */
+    bool gamepadPlays() const;
+    /** Routes what the pad's mapping put out this frame to the functions the keys and the mouse call. */
+    void updateGamepad(float frameTime);
+    /** One play order of the pad, as its key or HUD button would give it. */
+    void runGamepadAction(PadAction action);
+    /** One pointer order of the pad, as the mouse's left button or Escape would give it. */
+    void runGamepadPointerOrder(const PadOrder &order);
     bool handleKeyDown(const input::KeyEvent &event);
     /** Whether the event is a left button or Return press or release dropped while cooling down. */
     bool isCoolingDown(const input::Event &event);
@@ -3251,6 +3290,7 @@ private:
     void consoleSelectObjectById(const ConsoleArgs &tokens);
     void consoleSelectObjectByTag(const ConsoleArgs &tokens);
     void consoleSelectLeader(const ConsoleArgs &tokens);
+    void consoleSelectNone(const ConsoleArgs &tokens);
     void consoleSetFaction(const ConsoleArgs &tokens);
     void consoleSetPosition(const ConsoleArgs &tokens);
     void consoleProfessionalTools(const ConsoleArgs &tokens);
@@ -3260,6 +3300,13 @@ private:
     void consoleAutoSkipReplies(const ConsoleArgs &tokens);
     void consoleStartConversation(const ConsoleArgs &tokens);
     void consoleCutsceneAttack(const ConsoleArgs &tokens);
+    void consoleComboCombat(const ConsoleArgs &tokens);
+    void consoleComboState(const ConsoleArgs &tokens);
+    void consoleComboAttack(const ConsoleArgs &tokens);
+    void consoleSetForm(const ConsoleArgs &tokens);
+    void consoleEquipItem(const ConsoleArgs &tokens);
+    /** Prints what the gamepad's mapping holds and what it steers: the leader, the camera, the selection, the pointer. */
+    void consolePadState(const ConsoleArgs &tokens);
     void consoleSetAbility(const ConsoleArgs &tokens);
     void consoleSetSkill(const ConsoleArgs &tokens);
     void consoleAddOrRemoveFeat(const ConsoleArgs &tokens);

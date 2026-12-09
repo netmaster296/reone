@@ -76,6 +76,8 @@ set(GAME_HEADERS
     ${GAME_INCLUDE_DIR}/combat.h
     ${GAME_INCLUDE_DIR}/combatfeedback.h
     ${GAME_INCLUDE_DIR}/combattables.h
+    ${GAME_INCLUDE_DIR}/combos.h
+    ${GAME_INCLUDE_DIR}/gamepad.h
     ${GAME_INCLUDE_DIR}/contextaction.h
     ${GAME_INCLUDE_DIR}/contextorder.h
     ${GAME_INCLUDE_DIR}/d20/attributes.h
@@ -398,6 +400,8 @@ set(GAME_SOURCES
     ${GAME_SOURCE_DIR}/combat.cpp
     ${GAME_SOURCE_DIR}/combatfeedback.cpp
     ${GAME_SOURCE_DIR}/combattables.cpp
+    ${GAME_SOURCE_DIR}/combos.cpp
+    ${GAME_SOURCE_DIR}/gamepad.cpp
     ${GAME_SOURCE_DIR}/d20/attributes.cpp
     ${GAME_SOURCE_DIR}/d20/class.cpp
     ${GAME_SOURCE_DIR}/d20/classes.cpp

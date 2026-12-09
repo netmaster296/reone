@@ -127,6 +127,26 @@ TEST(OptionsConfiguration, the_game_completed_record_round_trips_without_losing_
     EXPECT_NE(std::string::npos, configuration.read().find("Difficulty Level=2"));
 }
 
+TEST(OptionsConfiguration, a_keybinds_section_without_a_key_keeps_that_keys_default) {
+    TemporaryConfiguration configuration;
+    // A section written before the combo keys existed.
+    configuration.write("[Keybinds 0]\r\nmoveForwardKeyCode=" + std::to_string(static_cast<int>(input::KeyCode::Up)) +
+                        "\r\nmoveForwardKeyCodeAlt=0\r\n");
+
+    const auto loaded = KeybindOptions::load(configuration.path, 0);
+    EXPECT_EQ(input::KeyCode::Up, loaded.moveForward.keyCode);
+    EXPECT_EQ(input::KeyCode::Key8, loaded.heavyAttack.keyCode);
+    EXPECT_EQ(input::KeyCode::Key9, loaded.areaAttack.keyCode);
+
+    // Saved keys load back as saved.
+    auto changed = loaded;
+    changed.heavyAttack = Keybind {input::KeyCode::N};
+    changed.save(configuration.path, 0);
+    const auto reloaded = KeybindOptions::load(configuration.path, 0);
+    EXPECT_EQ(input::KeyCode::N, reloaded.heavyAttack.keyCode);
+    EXPECT_EQ(input::KeyCode::Key9, reloaded.areaAttack.keyCode);
+}
+
 TEST(EnvironmentalEffectsOption, the_choice_is_kept_and_reaches_the_mixer) {
     TestEngine &engine = testEngine();
     StubConsole console;

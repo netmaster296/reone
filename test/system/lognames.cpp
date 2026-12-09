@@ -53,7 +53,7 @@ TEST(LogNames, should_list_every_channel) {
     auto expected = std::vector<LogChannel> {LogChannel::Global, LogChannel::Resources, LogChannel::ResourcesLookups,
                                              LogChannel::Graphics, LogChannel::Audio, LogChannel::GUI,
                                              LogChannel::Perception, LogChannel::Conversation, LogChannel::Combat,
-                                             LogChannel::Script, LogChannel::ScriptActions};
+                                             LogChannel::Script, LogChannel::ScriptActions, LogChannel::Input};
 
     EXPECT_EQ(expected, logChannels());
 }

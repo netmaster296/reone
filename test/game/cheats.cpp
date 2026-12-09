@@ -99,12 +99,12 @@ struct CheatFixture : Test {
     }
 
     // An item template, and the base item table that loading one reads.
-    void expectItem(const std::string &resRef, const std::string &stacking = "") {
+    void expectItem(const std::string &resRef, const std::string &stacking = "", const std::string &equipableSlots = "") {
         TwoDA::Builder baseItems;
         baseItems.columns({"maxattackrange", "crithitmult", "critthreat", "damageflags", "dietoroll",
                            "equipableslots", "itemclass", "numdice", "weapontype", "weaponwield",
                            "ammunitiontype", "bodyvar", "itemtype", "stacking"})
-            .row({"", "", "", "", "", "", "w_dblsbr", "", "", "", "-1", "", "", stacking});
+            .row({"", "", "", "", "", equipableSlots, "w_dblsbr", "", "", "", "-1", "", "", stacking});
         EXPECT_CALL(engine.resourceModule().twoDas(), get("baseitems"))
             .WillRepeatedly(Return(std::shared_ptr<TwoDA>(baseItems.build())));
         EXPECT_CALL(engine.resourceModule().textures(), get(_, _)).Times(AnyNumber());
@@ -345,4 +345,58 @@ TEST_F(CheatFixture, whereami_reports_the_new_leader_after_a_leader_change) {
     console.execute("whereami");
 
     EXPECT_EQ("position: (4.00, 5.00, 6.00)", console.lines.back());
+}
+
+// Both weapon slots, 4 and 5, as baseitems.2da's bit mask.
+static const std::string kEitherHand = "48";
+
+TEST_F(CheatFixture, equipitem_puts_the_item_in_the_leaders_right_hand) {
+    expectItem("g1_w_lghtsbr01", "", kEitherHand);
+
+    console.execute("equipitem", {"g1_w_lghtsbr01"});
+
+    auto held = player->getEquippedItem(InventorySlots::rightWeapon);
+    ASSERT_TRUE(held);
+    EXPECT_EQ("g1_w_lghtsbr01", held->tag());
+    EXPECT_NE(std::string::npos, console.lines.back().find("g1_w_lghtsbr01 equipped"));
+}
+
+TEST_F(CheatFixture, equipitem_moves_what_the_hand_held_to_the_inventory) {
+    expectItem("g1_w_lghtsbr01", "", kEitherHand);
+    console.execute("equipitem", {"g1_w_lghtsbr01"});
+    auto first = player->getEquippedItem(InventorySlots::rightWeapon);
+    ASSERT_TRUE(first);
+    expectItem("g1_w_shortsbr01", "", kEitherHand);
+
+    console.execute("equipitem", {"g1_w_shortsbr01"});
+
+    auto held = player->getEquippedItem(InventorySlots::rightWeapon);
+    ASSERT_TRUE(held);
+    EXPECT_EQ("g1_w_shortsbr01", held->tag());
+    ASSERT_EQ(1u, player->items().size());
+    EXPECT_EQ(first, player->items().front());
+    EXPECT_FALSE(first->isEquipped());
+}
+
+TEST_F(CheatFixture, equipitem_left_fills_the_left_hand_and_none_empties_it) {
+    expectItem("g1_w_shortsbr01", "", kEitherHand);
+
+    console.execute("equipitem", {"g1_w_shortsbr01", "left"});
+    auto held = player->getEquippedItem(InventorySlots::leftWeapon);
+    ASSERT_TRUE(held);
+    EXPECT_FALSE(player->getEquippedItem(InventorySlots::rightWeapon));
+
+    console.execute("equipitem", {"none", "left"});
+    EXPECT_FALSE(player->getEquippedItem(InventorySlots::leftWeapon));
+    ASSERT_EQ(1u, player->items().size());
+    EXPECT_EQ(held, player->items().front());
+}
+
+TEST_F(CheatFixture, equipitem_equips_nothing_for_an_unknown_code) {
+    EXPECT_CALL(engine.resourceModule().gffs(), get("no_such_item", ResType::Uti))
+        .WillOnce(Return(nullptr));
+
+    EXPECT_THROW(console.execute("equipitem", {"no_such_item"}), std::runtime_error);
+    EXPECT_FALSE(player->getEquippedItem(InventorySlots::rightWeapon));
+    EXPECT_TRUE(player->items().empty());
 }

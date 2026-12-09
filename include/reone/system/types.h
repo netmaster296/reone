@@ -50,7 +50,8 @@ enum class LogSeverity {
     X(Conversation, "conversation", std::nullopt)                   \
     X(Combat, "combat", std::nullopt)                               \
     X(Script, "script", std::nullopt)                               \
-    X(ScriptActions, "script.actions", LogChannel::Script)
+    X(ScriptActions, "script.actions", LogChannel::Script)          \
+    X(Input, "input", std::nullopt)
 
 enum class LogChannel {
 #define REONE_LOG_CHANNEL_ENUMERATOR(identifier, name, parent) identifier,

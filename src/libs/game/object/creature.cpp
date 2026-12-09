@@ -2665,6 +2665,8 @@ void Creature::update(float dt) {
     const uint64_t frame = _lastUpdateMilliseconds ? Game::millisecondsSince(now, *_lastUpdateMilliseconds) : 0;
     _lastUpdateMilliseconds = now;
     _frameMilliseconds = static_cast<int>(std::min<uint64_t>(frame, std::numeric_limits<int>::max()));
+    // The combo tracker's clock runs on the frame time combat rounds run on.
+    _comboTracker.tick(dt);
     updateExcitement();
     _itemUseCooldown = std::max(0.0f, _itemUseCooldown - dt);
     _perceptionRolls.age += dt;

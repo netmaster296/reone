@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <initializer_list>
 #include <limits>
 #include <stdexcept>
@@ -27,7 +28,9 @@
 
 #include "reone/game/action/movetoobject.h"
 #include "reone/game/animations.h"
+#include "reone/game/combat.h"
 #include "reone/game/combatfeedback.h"
+#include "reone/game/combos.h"
 #include "reone/game/d20/feats.h"
 #include "reone/game/d20/spells.h"
 #include "reone/game/di/services.h"
@@ -53,6 +56,7 @@
 #include "reone/game/object/placeable.h"
 #include "reone/game/physicalcombatrules.h"
 #include "reone/game/projectiles.h"
+#include "reone/game/reputes.h"
 #include "reone/game/shaperules.h"
 #include "reone/game/visualeffects.h"
 #include "reone/graphics/animation.h"
@@ -599,6 +603,7 @@ bool AttackBuffer::addPhysicalAttacks(Creature &attacker, Object &target,
     _recordRoll = 0;
     _recordModifier = 0;
     _recordDeflection = DeflectionBreakdown {};
+    _areaVictims.clear();
 
     const bool tsl = attacker.game().isTSL();
     _cutsceneHitsAtRelease = _cutscene && tsl;
@@ -617,7 +622,11 @@ bool AttackBuffer::addPhysicalAttacks(Creature &attacker, Object &target,
         ++mainHandAttacks;
     }
 
-    attacker.beginCombatAttack(target, _feat);
+    // Another victim of an area swing leaves the attacker's attack target as
+    // the swing's own round set it.
+    if (!_areaVictimRound) {
+        attacker.beginCombatAttack(target, _feat);
+    }
     if (generation != _signalGeneration) {
         return false;
     }
@@ -647,7 +656,12 @@ bool AttackBuffer::addPhysicalAttacks(Creature &attacker, Object &target,
                                                 : std::shared_ptr<Item>();
     // An unarmed round has no offhand attack.
     const auto offhand = main ? attacker.getOffhandAttackWeapon() : std::shared_ptr<Item>();
-    const auto counts = getRoundAttackCounts(mainHandAttacks, offhand ? 1 : 0);
+    auto counts = getRoundAttackCounts(mainHandAttacks, offhand ? 1 : 0);
+    // A combo heavy or area attack is one strike with the main hand; the
+    // round's other attacks are given up.
+    if (_comboTerms.singleAttack && counts.total > 0) {
+        counts = RoundAttackCounts {1, 1, false};
+    }
     for (int i = 0; i < counts.onHand; ++i) {
         // Modified, feat, and form attacks are included in the on-hand count. They retain
         // the on-hand classification rather than becoming separate extra attacks.
@@ -1197,6 +1211,8 @@ bool AttackBuffer::addPhysicalAttack(
                       getRangedSpecialAttackRollBonus(tsl, feat,
                                                       criticalWeapon && criticalWeapon->rapidShotBonus(),
                                                       criticalWeapon && criticalWeapon->sniperBonus());
+    // A combo heavy or area attack rolls with its own modifier.
+    bonus.comboModifier = _comboTerms.attackModifier;
     const int attackRollBonus = bonus.total();
     const int threat = getCriticalThreat(criticalWeapon, getSpecialAttackThreatBonus(feat, criticalWeapon));
     // An unarmed hit is of the gloves' damage type; with no item, bludgeoning.
@@ -1274,8 +1290,10 @@ bool AttackBuffer::addPhysicalAttack(
     if (resolution.criticalConfirmed) {
         attack.criticalThreat.multiplier = getResolvedCriticalMultiplier(attacker, handWeapon, resolvedFeat);
     }
+    // A combo heavy attack's damage bonus counts as a feat's does.
     const int damageBonus = getMeleeSpecialAttackDamageBonus(tsl, resolvedFeat) +
-                            getRangedSpecialAttackDamageBonus(tsl, resolvedFeat);
+                            getRangedSpecialAttackDamageBonus(tsl, resolvedFeat) +
+                            _comboTerms.damageBonus;
     if (_cutscene) {
         // The forced damage is dealt as it is, in the attacking item's damage
         // slot, by a hit (and by a returned bolt).
@@ -1302,6 +1320,22 @@ bool AttackBuffer::addPhysicalAttack(
             computeUnarmedDamage(attacker, target, kind, handType, damageFlags, unarmedGloves, attack.result, resolution.criticalConfirmed,
                                  attack.criticalThreat.multiplier, damageBonus, sneakDice, attack.damage, attack.damageBreakdown);
         }
+        // A combo area hit deals half its damage, before the target's
+        // mitigation; the breakdown shows the halving as a negative bonus.
+        if (_comboTerms.halfDamage) {
+            const int full = attack.damage.total();
+            const int half = ComboRules::areaDamage(full);
+            if (half < full) {
+                attack.damage.scaleTotalTo(half);
+                attack.damageBreakdown.otherSpecialBonus -= full - half;
+            }
+        }
+    }
+    if (_comboTerms.verb != ComboVerb::Light) {
+        debug(LogChannel::Combat, "combo: %s roll %s -> %s#%u: result=%d roll=%d attackBonus=%d (combo %d) damage=%d (combo bonus %d%s)",
+              comboVerbName(_comboTerms.verb), attacker.tag(), target.tag(), target.id(), static_cast<int>(attack.result),
+              attack.roll, attackRollBonus, bonus.comboModifier, attack.damage.total(), _comboTerms.damageBonus,
+              _comboTerms.halfDamage ? ", halved" : "");
     }
     if (generation != _signalGeneration) {
         return false;
@@ -1478,7 +1512,7 @@ void AttackBuffer::saveContinuation(SavedPhysicalAction &saved, const Game &game
         std::vector<std::shared_ptr<G>> values, slots;
         // Value 39, once a stance's defense, stays at 0 so that every later
         // value keeps its place in saves.
-        const int fields[] = {static_cast<int>(a.source), static_cast<int>(a.ranged), static_cast<int>(a.result), static_cast<int>(a.roll), static_cast<int>(a.naturalTwenty), static_cast<int>(a.naturalOne), static_cast<int>(a.coupDeGrace), static_cast<int>(a.criticalThreat.threshold), static_cast<int>(a.criticalThreat.threatened), static_cast<int>(a.criticalThreat.confirmationRoll), static_cast<int>(a.criticalThreat.confirmationBonus), static_cast<int>(a.criticalThreat.confirmed), static_cast<int>(a.criticalThreat.multiplier), static_cast<int>(a.impactTimeMilliseconds), static_cast<int>(a.signaled), static_cast<int>(a.onHitResolved), static_cast<int>(a.attackBonusBreakdown.baseAttackBonus), static_cast<int>(a.attackBonusBreakdown.strengthModifier), static_cast<int>(a.attackBonusBreakdown.dexterityModifier), static_cast<int>(a.attackBonusBreakdown.dualWieldPenalty), static_cast<int>(a.attackBonusBreakdown.smallOffhandBonus), static_cast<int>(a.attackBonusBreakdown.featBonus), static_cast<int>(a.attackBonusBreakdown.duelingFeat), static_cast<int>(a.attackBonusBreakdown.duelingBonus), static_cast<int>(a.attackBonusBreakdown.closeProximityRangedBonus), static_cast<int>(a.attackBonusBreakdown.meleeOnRangedBonus), static_cast<int>(a.attackBonusBreakdown.weaponFocusBonus), static_cast<int>(a.attackBonusBreakdown.targetingBonus), static_cast<int>(a.attackBonusBreakdown.superiorWeaponFocusBonus), static_cast<int>(a.attackBonusBreakdown.formBonus), static_cast<int>(a.attackBonusBreakdown.dualStrikeBonus), static_cast<int>(a.attackBonusBreakdown.effectBonus), static_cast<int>(a.defenseBreakdown.total), static_cast<int>(a.defenseBreakdown.armor), static_cast<int>(a.defenseBreakdown.dexterity), static_cast<int>(a.defenseBreakdown.classDefense), static_cast<int>(a.defenseBreakdown.natural), static_cast<int>(a.defenseBreakdown.dodgeAndDeflection), static_cast<int>(a.defenseBreakdown.feat), 0, static_cast<int>(a.defenseBreakdown.form), static_cast<int>(a.defenseBreakdown.debilitationPenalty), static_cast<int>(a.damageBreakdown.strengthModifier), static_cast<int>(a.damageBreakdown.otherSpecialBonus), static_cast<int>(a.damageBreakdown.sneakAttack), static_cast<int>(a.damageBreakdown.weaponSpecialization), static_cast<int>(a.damageBreakdown.combatFeatDamage), static_cast<int>(a.damageBreakdown.preciseShotDamage), static_cast<int>(a.damageBreakdown.formDamage), static_cast<int>(a.damageBreakdown.unarmedFeatDamage209), static_cast<int>(a.damageBreakdown.unarmedFeatDamage212), static_cast<int>(a.damageBreakdown.criticalMultiplier), static_cast<int>(a.attackBonusBreakdown.inspireFollowersBonus), static_cast<int>(a.attackBonusBreakdown.leaderCharismaBonus), static_cast<int>(a.attackBonusBreakdown.crushOppositionPenalty), a.effectsAfterOnHit == std::numeric_limits<size_t>::max() ? -1 : static_cast<int>(a.effectsAfterOnHit), static_cast<int>(a.reportsEffectOutcome), a.effectCode, a.saveRecord.saveType, a.saveRecord.saveRoll, a.saveRecord.modifierTotal, a.saveRecord.baseSave, a.saveRecord.finalTotal, a.saveRecord.difficultyClass, a.saveRecord.outcome};
+        const int fields[] = {static_cast<int>(a.source), static_cast<int>(a.ranged), static_cast<int>(a.result), static_cast<int>(a.roll), static_cast<int>(a.naturalTwenty), static_cast<int>(a.naturalOne), static_cast<int>(a.coupDeGrace), static_cast<int>(a.criticalThreat.threshold), static_cast<int>(a.criticalThreat.threatened), static_cast<int>(a.criticalThreat.confirmationRoll), static_cast<int>(a.criticalThreat.confirmationBonus), static_cast<int>(a.criticalThreat.confirmed), static_cast<int>(a.criticalThreat.multiplier), static_cast<int>(a.impactTimeMilliseconds), static_cast<int>(a.signaled), static_cast<int>(a.onHitResolved), static_cast<int>(a.attackBonusBreakdown.baseAttackBonus), static_cast<int>(a.attackBonusBreakdown.strengthModifier), static_cast<int>(a.attackBonusBreakdown.dexterityModifier), static_cast<int>(a.attackBonusBreakdown.dualWieldPenalty), static_cast<int>(a.attackBonusBreakdown.smallOffhandBonus), static_cast<int>(a.attackBonusBreakdown.featBonus), static_cast<int>(a.attackBonusBreakdown.duelingFeat), static_cast<int>(a.attackBonusBreakdown.duelingBonus), static_cast<int>(a.attackBonusBreakdown.closeProximityRangedBonus), static_cast<int>(a.attackBonusBreakdown.meleeOnRangedBonus), static_cast<int>(a.attackBonusBreakdown.weaponFocusBonus), static_cast<int>(a.attackBonusBreakdown.targetingBonus), static_cast<int>(a.attackBonusBreakdown.superiorWeaponFocusBonus), static_cast<int>(a.attackBonusBreakdown.formBonus), static_cast<int>(a.attackBonusBreakdown.dualStrikeBonus), static_cast<int>(a.attackBonusBreakdown.effectBonus), static_cast<int>(a.defenseBreakdown.total), static_cast<int>(a.defenseBreakdown.armor), static_cast<int>(a.defenseBreakdown.dexterity), static_cast<int>(a.defenseBreakdown.classDefense), static_cast<int>(a.defenseBreakdown.natural), static_cast<int>(a.defenseBreakdown.dodgeAndDeflection), static_cast<int>(a.defenseBreakdown.feat), 0, static_cast<int>(a.defenseBreakdown.form), static_cast<int>(a.defenseBreakdown.debilitationPenalty), static_cast<int>(a.damageBreakdown.strengthModifier), static_cast<int>(a.damageBreakdown.otherSpecialBonus), static_cast<int>(a.damageBreakdown.sneakAttack), static_cast<int>(a.damageBreakdown.weaponSpecialization), static_cast<int>(a.damageBreakdown.combatFeatDamage), static_cast<int>(a.damageBreakdown.preciseShotDamage), static_cast<int>(a.damageBreakdown.formDamage), static_cast<int>(a.damageBreakdown.unarmedFeatDamage209), static_cast<int>(a.damageBreakdown.unarmedFeatDamage212), static_cast<int>(a.damageBreakdown.criticalMultiplier), static_cast<int>(a.attackBonusBreakdown.inspireFollowersBonus), static_cast<int>(a.attackBonusBreakdown.leaderCharismaBonus), static_cast<int>(a.attackBonusBreakdown.crushOppositionPenalty), a.effectsAfterOnHit == std::numeric_limits<size_t>::max() ? -1 : static_cast<int>(a.effectsAfterOnHit), static_cast<int>(a.reportsEffectOutcome), a.effectCode, a.saveRecord.saveType, a.saveRecord.saveRoll, a.saveRecord.modifierTotal, a.saveRecord.baseSave, a.saveRecord.finalTotal, a.saveRecord.difficultyClass, a.saveRecord.outcome, static_cast<int>(a.attackBonusBreakdown.comboModifier)};
         for (int value : fields) {
             values.push_back(G::Builder().type(0).field(F::newInt("Value", value)).build());
         }
@@ -1522,6 +1556,8 @@ void AttackBuffer::restoreContinuation(const SavedPhysicalAction &saved) {
     _recordRoll = 0;
     _recordModifier = 0;
     _recordDeflection = DeflectionBreakdown {};
+    // The other victims of an area swing are not saved.
+    _areaVictims.clear();
     _feat = static_cast<FeatType>(saved.state->getInt("Feat", -1));
     _pendingMeleeAttacks = saved.state->getInt("Pending");
     _meleeSequencePrepared = saved.state->getBool("Prepared");
@@ -1619,6 +1655,8 @@ void AttackBuffer::restoreContinuation(const SavedPhysicalAction &saved) {
         a.saveRecord.finalTotal = value(62);
         a.saveRecord.difficultyClass = value(63);
         a.saveRecord.outcome = value(64);
+        // Value 65, a combo attack's modifier, is absent from earlier saves.
+        a.attackBonusBreakdown.comboModifier = value(65);
         const auto &slots = g->getList("DamageSlots");
         for (size_t n = 0; n < std::min(slots.size(), a.damageBreakdown.rawDamageSlots.size()); ++n) {
             a.damageBreakdown.rawDamageSlots[n] = slots[n]->getInt("Value");
@@ -1960,6 +1998,54 @@ void AttackBuffer::resolve(Creature &attacker, Object &target) {
             _roundFields->coupDeGrace = fields.coupDeGrace;
             _roundFields->killingBlow = fields.killingBlow;
         }
+    }
+    // The other victims of an area swing publish their own rounds.
+    for (const auto &victim : _areaVictims) {
+        if (auto victimTarget = victim.target.resolve()) {
+            victim.attacks->resolve(attacker, *victimTarget);
+        }
+    }
+}
+
+bool AttackBuffer::addAreaVictim(Creature &attacker, Object &target) {
+    const auto generation = _signalGeneration;
+    auto victim = std::make_shared<AttackBuffer>();
+    victim->_comboTerms = _comboTerms;
+    victim->_areaVictimRound = true;
+    const bool rolled = victim->addPhysicalAttacks(attacker, target, FeatType::Invalid);
+    if (generation != _signalGeneration) {
+        return false;
+    }
+    if (!rolled || victim->attackCount() == 0) {
+        return true;
+    }
+    _areaVictims.push_back(AreaVictim {attacker.game().getObjectById(target.id()), std::move(victim)});
+    return true;
+}
+
+AttackResultType AttackBuffer::areaVictimResult(size_t index) const {
+    return index < _areaVictims.size() ? _areaVictims[index].attacks->result() : AttackResultType::Invalid;
+}
+
+std::shared_ptr<Object> AttackBuffer::areaVictim(size_t index) const {
+    return index < _areaVictims.size() ? _areaVictims[index].target.resolve() : nullptr;
+}
+
+void AttackBuffer::signalReadyAreaVictims(uint32_t run, bool flush, Game &game, ServicesView &services,
+                                          Creature &attacker) {
+    // A release may retire this round; the victims it held are kept alive
+    // until the loop ends, and no more are released once it is retired.
+    const auto generation = _signalGeneration;
+    const auto victims = _areaVictims;
+    for (const auto &victim : victims) {
+        if (generation != _signalGeneration) {
+            break;
+        }
+        auto victimTarget = victim.target.resolve();
+        if (!victimTarget || !victim.attacks->hasPendingMelee()) {
+            continue;
+        }
+        victim.attacks->signalReadyMelee(run, flush, game, services, attacker, *victimTarget);
     }
 }
 
@@ -2411,6 +2497,12 @@ void AttackBuffer::prepareMeleeSequence(
 
     _pendingMeleeAttacks = _attacks.size();
     _meleeSequencePrepared = true;
+    // The other victims of an area swing are struck by the same clip.
+    for (auto &victim : _areaVictims) {
+        victim.attacks->prepareMeleeSequence(
+            animations,
+            std::vector<std::string>(victim.attacks->attackCount(), attackAnimations.front()));
+    }
 }
 
 size_t AttackBuffer::signalReadyMelee(
@@ -2487,6 +2579,10 @@ void AttackBuffer::clearHistory() {
         *attack.history = AttackHistory {};
         *attack.eventFields = AttackEventFields {};
     }
+    for (auto &victim : _areaVictims) {
+        victim.attacks->clearHistory();
+    }
+    _areaVictims.clear();
 }
 
 void AttackBuffer::discardPending() {
@@ -2498,6 +2594,9 @@ void AttackBuffer::discardPending() {
     // Undischarged shots are dropped; released bolts and their queued work remain.
     _discharges.clear();
     _nextDischarge = 0;
+    for (auto &victim : _areaVictims) {
+        victim.attacks->discardPending();
+    }
 }
 
 bool AttackBuffer::hasPendingMelee() const {
@@ -3023,6 +3122,14 @@ std::string AttackBuffer::getAttackRollFeedback(Game &game, ServicesView &servic
     }
     if (bonus.formBonus != 0) {
         appendNamedTerm(spellName(static_cast<SpellType>(attacker.currentForm())), bonus.formBonus);
+    }
+    // The combo verb's modifier is named by the verb; a restored round no
+    // longer knows it.
+    if (bonus.comboModifier != 0) {
+        const char *name = _comboTerms.verb == ComboVerb::Heavy  ? "Heavy attack"
+                           : _comboTerms.verb == ComboVerb::Area ? "Area attack"
+                                                                 : "Combo attack";
+        appendNamedTerm(name, bonus.comboModifier);
     }
     if (bonus.dexterityModifier != 0) {
         breakdown += game.getFeedbackText(kStrRefDexterityModifier,
@@ -3641,6 +3748,150 @@ static int meleeAttackRow(const Creature &attacker, const Object &target, bool e
     }
 }
 
+const ComboChain *comboMovesetFor(const Creature &attacker, bool *base) {
+    if (base) {
+        *base = false;
+    }
+    if (!attacker.game().comboCombat() || attacker.modelType() == Creature::ModelType::Creature) {
+        return nullptr;
+    }
+    const auto wield = movesetWieldFor(attacker.getWieldType());
+    if (!wield) {
+        return nullptr;
+    }
+    const bool complexUnarmed = attacker.hasEffectiveFeat(FeatType::ComplexUnarmedAnims);
+    const ComboChain &chain = ComboMovesets::forAttacker(attacker.currentForm(), *wield, complexUnarmed);
+    if (base) {
+        *base = &chain == &ComboMovesets::base(*wield, complexUnarmed);
+    }
+    return &chain;
+}
+
+ComboVerb availableComboVerb(const Creature &attacker, ComboVerb requested) {
+    if (requested == ComboVerb::Light) {
+        return ComboVerb::Light;
+    }
+    const auto *moveset = comboMovesetFor(attacker);
+    if (!moveset) {
+        return ComboVerb::Light;
+    }
+    const int row = requested == ComboVerb::Heavy ? moveset->heavyRow : moveset->areaRow;
+    return row >= 0 ? requested : ComboVerb::Light;
+}
+
+// The chain step a plain melee swing advances to, or -1 when the swing keeps
+// its vanilla rows. A Power Attack ends the chain; any other feat attack
+// leaves it as it is. A choreographed exchange keeps its own rows and does
+// not advance the chain.
+static int comboStepFor(Creature &attacker, FeatType attackType, bool choreographed) {
+    if (!attacker.game().comboCombat()) {
+        return -1;
+    }
+    auto &tracker = attacker.comboTracker();
+    if (attackType != FeatType::Invalid) {
+        if (attackType == FeatType::PowerAttack || attackType == FeatType::ImprovedPowerAttack ||
+            attackType == FeatType::MasterPowerAttack) {
+            tracker.endChain();
+        }
+        return -1;
+    }
+    if (choreographed) {
+        return -1;
+    }
+    const auto *chain = comboMovesetFor(attacker);
+    if (!chain) {
+        return -1;
+    }
+    return tracker.advanceLight(*chain);
+}
+
+// The animations.2da row a chain step plays, or -1 to keep the vanilla row.
+static int comboStepRow(const ComboStep &step, bool engagedPlaceholder) {
+    const auto &rows = engagedPlaceholder ? step.engagedAnimRows : step.animRows;
+    return rows.empty() ? -1 : rows.front();
+}
+
+// Whether the clip is on the creature's model or a supermodel of it: "yes",
+// "NO", or "nomodel" while the creature has no model.
+static const char *comboClipOnModel(const Creature &creature, const std::string &clip) {
+    auto model = std::dynamic_pointer_cast<scene::ModelSceneNode>(creature.sceneNode());
+    if (!model) {
+        return "nomodel";
+    }
+    return hasAnim(model->model(), clip) ? "yes" : "NO";
+}
+
+// The log text for a swing that plays \p fallbackRow because the attacker's
+// model lacks its moveset clip, or nothing when \p fallbackRow is negative.
+static std::string comboFallbackText(int fallbackRow, const std::string &fallbackClip) {
+    if (fallbackRow < 0) {
+        return std::string();
+    }
+    return str(boost::format(" fallback=%d fallbackClip=%s") % fallbackRow % fallbackClip);
+}
+
+// The reason the area attack's gate refuses the attacker, or none. An attacker
+// with a Force pool pays Force points; one without waits out a cooldown.
+static std::optional<std::string> refuseAreaAttack(const Creature &attacker) {
+    if (attacker.maxForcePoints() > 0) {
+        if (attacker.currentForce() < ComboRules::kAreaForceCost) {
+            return str(boost::format("Area attack needs %d Force points (%d left); a plain attack is made") %
+                       ComboRules::kAreaForceCost % attacker.currentForce());
+        }
+        return std::nullopt;
+    }
+    const auto &tracker = attacker.comboTracker();
+    if (tracker.areaCoolingDown()) {
+        const int rounds = std::max(1, static_cast<int>(std::ceil(tracker.areaCooldownLeft() / CombatRound::kDuration)));
+        return str(boost::format("Area attack is ready again in %d round%s; a plain attack is made") %
+                   rounds % (rounds == 1 ? "" : "s"));
+    }
+    return std::nullopt;
+}
+
+// The area attack's price, paid as its swing rolls.
+static void payAreaAttack(Creature &attacker) {
+    if (attacker.maxForcePoints() > 0) {
+        attacker.damageForcePoints(ComboRules::kAreaForceCost);
+    } else {
+        attacker.comboTracker().startAreaCooldown();
+    }
+}
+
+// The hostiles an area swing strikes besides its target: every living
+// creature within the area radius of the attacker that it regards as an enemy.
+static std::vector<std::shared_ptr<Creature>> areaAttackVictims(const Creature &attacker, const Object &target) {
+    std::vector<std::shared_ptr<Creature>> victims;
+    auto module = attacker.game().module();
+    auto area = module ? module->area() : nullptr;
+    if (!area) {
+        return victims;
+    }
+    for (const auto &object : area->getObjectsByType(ObjectType::Creature)) {
+        auto creature = std::static_pointer_cast<Creature>(object);
+        if (creature.get() == &attacker || creature.get() == &target || isAttackTargetDown(*creature)) {
+            continue;
+        }
+        if (glm::distance(attacker.position(), creature->position()) > ComboRules::kAreaRadius) {
+            continue;
+        }
+        if (!attacker.services().game.reputes.getIsEnemy(attacker, *creature)) {
+            continue;
+        }
+        victims.push_back(std::move(creature));
+    }
+    return victims;
+}
+
+// An object as the combo log lines name it: its tag and id.
+static std::string comboLogName(const Object &object) {
+    return str(boost::format("%s#%u") % object.tag() % object.id());
+}
+
+static void addComboFeedback(Game &game, const std::string &line) {
+    game.messageLog().add(MessageLog::kFeedbackMessageType, MessageLog::Style::Normal, line, MessageLog::Buffer::Combat);
+}
+
 void releasePhysicalHits(AttackSchedule &schedule, AttackBuffer &attacks, Game &game, ServicesView &services,
                          Creature &attacker, const std::shared_ptr<Object> &target, int pauseLeftMilliseconds, bool flush) {
     if (!schedule.releasing()) {
@@ -3657,6 +3908,8 @@ void releasePhysicalHits(AttackSchedule &schedule, AttackBuffer &attacks, Game &
     const auto run = static_cast<uint32_t>(kPhysicalAttackPauseMilliseconds - pauseLeftMilliseconds);
     if (schedule.isMelee()) {
         attacks.signalReadyMelee(run, flush, game, services, attacker, *target);
+        // An area swing's other victims are struck on the same clip.
+        attacks.signalReadyAreaVictims(run, flush, game, services, attacker);
     } else {
         attacks.signalReadyRanged(run, flush, game, services, attacker, *target);
     }
@@ -3664,7 +3917,8 @@ void releasePhysicalHits(AttackSchedule &schedule, AttackBuffer &attacks, Game &
 
 std::optional<PhysicalAttackSwing> beginPhysicalAttack(
     Creature &attacker, Object &target,
-    const IAnimations &animations, AttackBuffer &attacks, FeatType feat, bool engages, bool swings) {
+    const IAnimations &animations, AttackBuffer &attacks, FeatType feat, bool engages, bool swings,
+    ComboVerb requestedVerb) {
 
     // The exchange is engaged, and its partner held, before the round is
     // rolled; then the swing holds its own creature's round for its pause.
@@ -3677,6 +3931,40 @@ std::optional<PhysicalAttackSwing> beginPhysicalAttack(
     if (!swings) {
         return swing;
     }
+    // A combo heavy or area attack is a plain melee attack made with its
+    // verb's terms. Without a moveset, or refused by the area attack's gate,
+    // it is a plain attack, and a refusal is told in the combat feedback.
+    auto &tracker = attacker.comboTracker();
+    ComboVerb verb = ComboVerb::Light;
+    if (requestedVerb != ComboVerb::Light) {
+        if (feat == FeatType::Invalid && !attacks.cutscene()) {
+            verb = availableComboVerb(attacker, requestedVerb);
+        }
+        if (verb == ComboVerb::Light) {
+            debug(LogChannel::Combat, "combo: attacker=%s %s attack falls back to a plain attack: no moveset",
+                  attacker.tag(), comboVerbName(requestedVerb));
+        }
+    }
+    if (verb == ComboVerb::Area) {
+        if (auto refusal = refuseAreaAttack(attacker)) {
+            debug(LogChannel::Combat, "combo: attacker=%s area attack refused: %s", attacker.tag(), refusal->c_str());
+            addComboFeedback(attacker.game(), *refusal);
+            verb = ComboVerb::Light;
+        }
+    }
+    const int stepsBefore = tracker.stepsCompleted();
+    ComboAttackTerms terms;
+    terms.verb = verb;
+    if (verb == ComboVerb::Heavy) {
+        terms.attackModifier = ComboRules::kHeavyAttackModifier;
+        terms.damageBonus = ComboRules::heavyDamageBonus(stepsBefore);
+        terms.singleAttack = true;
+    } else if (verb == ComboVerb::Area) {
+        terms.attackModifier = ComboRules::kAreaAttackModifier;
+        terms.halfDamage = true;
+        terms.singleAttack = true;
+    }
+    attacks.setComboTerms(terms);
     if (!attacks.addPhysicalAttacks(attacker, target, feat)) {
         return std::nullopt;
     }
@@ -3712,18 +4000,96 @@ std::optional<PhysicalAttackSwing> beginPhysicalAttack(
         swing.clip = forced;
         return swing;
     }
+    // A heavy or area attack plays its moveset's clip, as a feat attack plays
+    // its feat's, and ends the chain. An area swing also strikes every other
+    // hostile in reach, each with a round of its own, and its gate is paid.
+    const auto *verbMoveset = verb != ComboVerb::Light ? comboMovesetFor(attacker) : nullptr;
+    if (verbMoveset) {
+        const int row = verb == ComboVerb::Heavy ? verbMoveset->heavyRow : verbMoveset->areaRow;
+        const auto clip = animations.getNameById(static_cast<uint32_t>(row));
+        const char *onModel = comboClipOnModel(attacker, clip);
+        // A clip the attacker's model lacks: the swing plays the row a plain
+        // attack would and keeps the verb's rules.
+        int fallbackRow = -1;
+        if (std::string(onModel) == "NO") {
+            const bool cinematic = swing.engagedPlaceholder && !isCreatureCombat(attacker, target);
+            const int variant = attacker.selectMeleeAttackVariant(cinematic) - 1;
+            fallbackRow = meleeAttackRow(attacker, target, swing.engagedPlaceholder, attackType, variant, animations);
+        }
+        const auto shown = fallbackRow >= 0 ? animations.getNameById(static_cast<uint32_t>(fallbackRow)) : clip;
+        swing.animations.assign(attacks.attackCount(), shown);
+        swing.clip = shown;
+        swing.verb = verb;
+        swing.comboFallbackRow = fallbackRow;
+        std::string victims;
+        if (verb == ComboVerb::Area) {
+            payAreaAttack(attacker);
+            for (const auto &other : areaAttackVictims(attacker, target)) {
+                if (!attacks.addAreaVictim(attacker, *other)) {
+                    return std::nullopt;
+                }
+                victims += victims.empty() ? "" : ",";
+                victims += comboLogName(*other);
+            }
+        }
+        tracker.endChain();
+        debug(LogChannel::Combat,
+              "combo: attacker=%s verb=%s form=%u stepsBefore=%d row=%d clip=%s onModel=%s%s attackMod=%d damageBonus=%d"
+              " halfDamage=%d target=%s others=[%s] fp=%d areaCooldown=%.1f",
+              attacker.tag(), comboVerbName(verb), static_cast<unsigned>(attacker.currentForm()), stepsBefore, row,
+              clip.c_str(), onModel, comboFallbackText(fallbackRow, shown).c_str(), terms.attackModifier,
+              terms.damageBonus, terms.halfDamage ? 1 : 0, comboLogName(target).c_str(), victims.c_str(),
+              attacker.currentForce(), tracker.areaCooldownLeft());
+        return swing;
+    }
     // Each logical melee attack draws its own variant and row, which only
     // time its hit. The one swing shown takes the variant the last attack
     // drew, its random table drawn again.
-    const bool cinematic = swing.engagedPlaceholder && !isCreatureCombat(attacker, target);
+    const bool creatureCombat = isCreatureCombat(attacker, target);
+    const bool cinematic = swing.engagedPlaceholder && !creatureCombat;
+    // A combo chain advances once per swing and replaces the drawn rows while
+    // a form with a moveset is active.
+    const auto sincePrevious = tracker.sinceLastAttack();
+    const int comboStep = comboStepFor(attacker, attackType, cinematic);
+    const ComboChain *comboChain = comboStep >= 0 ? comboMovesetFor(attacker) : nullptr;
+    const int comboRow = comboChain ? comboStepRow(comboChain->steps[comboStep], swing.engagedPlaceholder) : -1;
+    const std::string comboClip = comboRow >= 0 ? animations.getNameById(static_cast<uint32_t>(comboRow)) : std::string();
+    const char *onModel = comboRow >= 0 ? comboClipOnModel(attacker, comboClip) : "";
+    // A step whose clip the attacker's model lacks plays the vanilla rows; the
+    // chain advances all the same.
+    const bool comboClipMissing = comboRow >= 0 && std::string(onModel) == "NO";
+    const int shownComboRow = comboClipMissing ? -1 : comboRow;
     int variant = 0;
+    int vanillaRow = -1;
     for (size_t index = 0; index < attacks.attackCount(); ++index) {
         variant = attacker.selectMeleeAttackVariant(cinematic) - 1;
-        const int row = meleeAttackRow(attacker, target, swing.engagedPlaceholder, attackType, variant, animations);
+        vanillaRow = meleeAttackRow(attacker, target, swing.engagedPlaceholder, attackType, variant, animations);
+        const int row = shownComboRow >= 0 ? shownComboRow : vanillaRow;
         swing.animations.push_back(animations.getNameById(static_cast<uint32_t>(row)));
     }
-    swing.clip = animations.getNameById(static_cast<uint32_t>(
-        meleeAttackRow(attacker, target, swing.engagedPlaceholder, attackType, variant, animations)));
+    int fallbackRow = -1;
+    if (shownComboRow >= 0) {
+        swing.clip = comboClip;
+    } else {
+        fallbackRow = meleeAttackRow(attacker, target, swing.engagedPlaceholder, attackType, variant, animations);
+        swing.clip = animations.getNameById(static_cast<uint32_t>(fallbackRow));
+    }
+    if (comboRow >= 0) {
+        swing.comboStep = comboStep;
+        swing.comboFallbackRow = comboClipMissing ? fallbackRow : -1;
+    }
+    if (comboChain) {
+        debug(LogChannel::Combat,
+              "combo: attacker=%s verb=light form=%u step=%d/%zu row=%d clip=%s onModel=%s%s vanilla=%d attacks=%zu"
+              " target=%s stepsBefore=%d sincePrevious=%.2f",
+              attacker.tag(), static_cast<unsigned>(attacker.currentForm()), comboStep, comboChain->steps.size(),
+              comboRow, comboClip.c_str(), onModel,
+              comboFallbackText(comboClipMissing ? fallbackRow : -1, swing.clip).c_str(), vanillaRow,
+              attacks.attackCount(), comboLogName(target).c_str(), stepsBefore, sincePrevious ? *sincePrevious : -1.0);
+    } else if (attackType == FeatType::Invalid && comboMovesetFor(attacker)) {
+        debug(LogChannel::Combat, "combo: attacker=%s verb=light keeps vanilla clip %s: %s", attacker.tag(),
+              swing.clip.c_str(), cinematic ? "choreographed exchange" : "no chain row");
+    }
     return swing;
 }
 

@@ -241,7 +241,7 @@ bool Player::keysSteer() const {
 }
 
 bool Player::steersBack() const {
-    return keysSteer() && _moveBackward && !_moveForward;
+    return keysSteer() && ((_moveBackward && !_moveForward) || (!isMovementRequested() && _stickDirection.y < 0.0f));
 }
 
 // Each axis comes from its two keys, while they steer. The left button held in
@@ -250,9 +250,16 @@ bool Player::steersBack() const {
 // strength.
 glm::vec2 Player::steeringInput() const {
     glm::vec2 steering(0.0f);
+    bool walk = _walk;
     if (keysSteer()) {
         steering = glm::vec2((_moveRight ? 1.0f : 0.0f) - (_moveLeft ? 1.0f : 0.0f),
                              (_moveForward ? 1.0f : 0.0f) - (_moveBackward ? 1.0f : 0.0f));
+        // With no movement key held, the gamepad's stick steers as they do:
+        // its full way, at half strength when it walks.
+        if (!isMovementRequested() && _stickDirection != glm::vec2(0.0f)) {
+            steering = _stickDirection;
+            walk = walk || _stickWalk;
+        }
     }
     if (_module.game().isLeftButtonHeld() && _camera.isMouseLookMode() && steering.y >= 0.0f) {
         steering.y = 1.0f;
@@ -260,10 +267,15 @@ glm::vec2 Player::steeringInput() const {
     if (steering.x != 0.0f && steering.y != 0.0f) {
         steering = glm::normalize(steering);
     }
-    if (_walk) {
+    if (walk) {
         steering *= 0.5f;
     }
     return steering;
+}
+
+void Player::setStickSteering(glm::vec2 direction, bool walk) {
+    _stickDirection = direction;
+    _stickWalk = walk;
 }
 
 // In combat mode the leader's line says it is on the move while the drive

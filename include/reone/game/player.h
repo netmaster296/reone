@@ -56,9 +56,15 @@ public:
     void stopMovement();
     /** The drive comes to rest at once. */
     void resetDriveAcceleration();
+    /**
+     * The gamepad's left stick: a way, as a unit vector across then ahead,
+     * and whether it walks. It steers as the movement keys do, while no
+     * movement key is held; a zero way lets go.
+     */
+    void setStickSteering(glm::vec2 direction, bool walk);
 
     bool isMovementRequested() const;
-    /** Whether the movement keys steer the leader back; see keysSteer. */
+    /** Whether the movement keys, or the gamepad stick in their stead, steer the leader back; see keysSteer. */
     bool steersBack() const;
     /** Whether the player drives the leader. */
     bool isMoving() const;
@@ -87,6 +93,9 @@ private:
     bool _moveBackward {false};
     bool _moveRight {false};
     bool _walk {false};
+    /** The gamepad stick's way, across then ahead; zero while it rests. */
+    glm::vec2 _stickDirection {0.0f};
+    bool _stickWalk {false};
     /** Time left until the next drive update while the drive moves the leader. */
     float _driveUpdateDelay {0.0f};
     /** The creature the last drive update went to. */
